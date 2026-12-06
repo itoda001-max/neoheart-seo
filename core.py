@@ -9,6 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+ACTIVE_LIMIT = 60
 JST = timezone(timedelta(hours=9))
 ROOT = Path(os.environ.get("NEOHEART_SEO_DATA", Path(os.environ["LOCALAPPDATA"]) / "NeoHeartSEO"))
 FIELDS = ("day", "query", "engine", "kind", "device", "url", "region", "position",
@@ -126,8 +127,8 @@ class Store:
     @staticmethod
     def check_enabled_limit(db):
         count = db.execute("SELECT count(DISTINCT norm) FROM keywords WHERE enabled=1").fetchone()[0]
-        if count > 60:
-            raise ValueError("Windows基本版の有効検索語は60語までです。")
+        if count > ACTIVE_LIMIT:
+            raise ValueError(f"Windows基本版の有効検索語は{ACTIVE_LIMIT}語までです。")
 
     def keywords(self):
         with self.connect() as db:

@@ -13,11 +13,12 @@ import grc
 from core import FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
+from dashboard import Dashboard
 from jobs import collect, period, scheduled_cycle, send_report, windows_schedule
 from providers import google_authorize, secret_read, secret_save, suggestions
 
 VERSION = json.loads((Path(__file__).parent / "version.json").read_text(encoding="utf-8"))["version"]
-NAVY, TEXT, TEAL, PAPER = "#0B1220", "#EDF3FF", "#56D6CA", "#101829"
+NAVY, TEXT, TEAL, PAPER = "#142741", "#152238", "#087D82", "#F1F4F8"
 
 
 class Desktop:
@@ -25,18 +26,18 @@ class Desktop:
         self.root, self.store = root, store
         self.queue, self.busy = queue.Queue(), False
         root.title("NeoHeart SEO " + VERSION)
-        root.geometry("1120x780")
-        root.minsize(870, 650)
+        root.geometry("1280x780")
+        root.minsize(960, 650)
         root.configure(bg=PAPER)
         style = ttk.Style(root)
         style.theme_use("clam")
         style.configure(".", font=("Yu Gothic UI", 10), foreground=TEXT, background=PAPER,
                         bordercolor=GRID, lightcolor=GRID, darkcolor=GRID)
         style.configure("Treeview", rowheight=29, background=SURFACE, fieldbackground=SURFACE, foreground=TEXT)
-        style.map("Treeview", background=[("selected", "#24426C")], foreground=[("selected", "#FFFFFF")])
-        style.configure("Treeview.Heading", background="#1D2940", foreground="#B7C8E4",
+        style.map("Treeview", background=[("selected", "#DCEEF4")], foreground=[("selected", TEXT)])
+        style.configure("Treeview.Heading", background="#F5F7FA", foreground="#33465F",
                         font=("Yu Gothic UI", 9, "bold"), padding=(5, 5))
-        style.map("Treeview.Heading", background=[("active", "#263754")])
+        style.map("Treeview.Heading", background=[("active", "#E8EEF5")])
         style.configure("TEntry", fieldbackground=SURFACE, foreground=TEXT, insertcolor=TEXT, padding=4)
         style.configure("TCombobox", fieldbackground=SURFACE, foreground=TEXT, arrowcolor=MUTED, padding=3)
         style.map("TCombobox", fieldbackground=[("readonly", SURFACE)],
@@ -44,17 +45,13 @@ class Desktop:
                   selectforeground=[("readonly", TEXT)])
         root.option_add("*TCombobox*Listbox.background", SURFACE)
         root.option_add("*TCombobox*Listbox.foreground", TEXT)
-        root.option_add("*TCombobox*Listbox.selectBackground", "#24426C")
-        style.configure("TButton", background="#1D2940", foreground=TEXT, padding=(11, 6))
-        style.map("TButton", background=[("active", "#2D4060")])
-        style.configure("Primary.TButton", background=TEAL, foreground="#102528",
+        root.option_add("*TCombobox*Listbox.selectBackground", "#DCEEF4")
+        style.configure("TButton", background="#F5F7FA", foreground=TEXT, padding=(11, 6))
+        style.map("TButton", background=[("active", "#E8EEF5")])
+        style.configure("Primary.TButton", background=TEAL, foreground="#FFFFFF",
                         font=("Yu Gothic UI", 10, "bold"), padding=(12, 6))
-        style.map("Primary.TButton", background=[("active", "#80E3D8")])
-        style.configure("TNotebook", background=PAPER, borderwidth=0)
-        style.configure("TNotebook.Tab", background=NAVY, foreground=MUTED, padding=(15, 8))
-        style.map("TNotebook.Tab", background=[("selected", "#213351")],
-                  foreground=[("selected", TEXT)])
-        style.configure("TScrollbar", background="#23334C", troughcolor=NAVY, arrowcolor=MUTED)
+        style.map("Primary.TButton", background=[("active", "#086C70")])
+        style.configure("TScrollbar", background="#D7E0E8", troughcolor=PAPER, arrowcolor=MUTED)
         style.configure("TPanedwindow", background=PAPER)
         style.configure("ViewTitle.TLabel", font=("Yu Gothic UI", 21, "bold"))
         style.configure("Section.TLabel", font=("Yu Gothic UI", 13, "bold"))
@@ -65,32 +62,87 @@ class Desktop:
         for index, color in enumerate(COLORS):
             style.configure(f"Engine{index}.TCheckbutton", foreground=color, indicatorbackground=SURFACE)
             style.map(f"Engine{index}.TCheckbutton", indicatorcolor=[("selected", color)])
-        header = tk.Frame(root, bg=NAVY, padx=24, pady=14)
+        style.configure("Toolbar.TFrame", background=SURFACE)
+        style.configure("Version.TLabel", background="#E9EEF4", foreground=MUTED, padding=(9, 5))
+        style.configure("KPI.TLabel", background=SURFACE, font=("Segoe UI", 24, "bold"))
+        style.configure("CardTitle.TLabel", background=SURFACE, font=("Yu Gothic UI", 12, "bold"))
+        sidebar = tk.Frame(root, width=185, bg=NAVY)
+        sidebar.pack(side="left", fill="y")
+        sidebar.pack_propagate(False)
+        tk.Label(sidebar, text="NeoHeart SEO", bg=NAVY, fg="white", anchor="w", padx=17,
+                 font=("Segoe UI", 18, "bold")).pack(fill="x", pady=(16, 17))
+        self.sidebar = sidebar
+        self.pages = {}
+        self.current_page = None
+        main = ttk.Frame(root)
+        main.pack(side="left", fill="both", expand=True)
+        header = ttk.Frame(main, padding=(17, 12), style="Toolbar.TFrame")
         header.pack(fill="x")
-        tk.Label(header, text="NEOHEART", bg=NAVY, fg=TEAL,
-                 font=("Segoe UI", 15, "bold")).pack(side="left")
-        tk.Label(header, text=" / SEO Console", bg=NAVY, fg=TEXT,
-                 font=("Segoe UI", 15)).pack(side="left")
-        tk.Label(header, text="Windows 基本版  " + VERSION, bg=NAVY, fg=MUTED,
-                 font=("Yu Gothic UI", 10)).pack(side="right")
-        self.status = tk.StringVar(value="「設定」でサイトと取得元を登録できます。")
-        ttk.Label(root, textvariable=self.status, padding=(18, 8)).pack(side="bottom", fill="x")
-        self.tabs = ttk.Notebook(root)
-        self.tabs.pack(fill="both", expand=True, padx=15, pady=(12, 2))
+        self.url = tk.StringVar()
+        self.url_box = ttk.Combobox(header, textvariable=self.url, state="readonly", width=40)
+        self.url_box.pack(side="left")
+        self.url_box.bind("<<ComboboxSelected>>", self.select_dashboard_url)
+        ttk.Label(header, text="v" + VERSION, style="Version.TLabel").pack(side="right", padx=(8, 0))
+        ttk.Button(header, text="今すぐ取得", style="Primary.TButton",
+                   command=lambda: self.guard(self.fetch)).pack(side="right")
+        self.status = tk.StringVar(value="「設定・接続」で取得元を登録できます。")
+        ttk.Label(main, textvariable=self.status, padding=(17, 6)).pack(side="bottom", fill="x")
+        self.content = ttk.Frame(main)
+        self.content.pack(fill="both", expand=True)
+        self.dashboard = Dashboard(self)
         self.history_tab()
         self.rank_view = RankView(self)
         self.keyword_tab()
+        pane = self.page("GRC取込")
+        ttk.Label(pane, text="GRCデータを取り込む", style="ViewTitle.TLabel").pack(anchor="w")
+        ttk.Label(pane, text="引越しデータやバックアップDATの登録URL・検索語・順位履歴を取り込みます。").pack(
+            anchor="w", pady=(8, 12))
+        bar = ttk.Frame(pane)
+        bar.pack(fill="x")
+        self.button(bar, "DATファイルを選択", self.import_dat, True)
         self.setup_tab()
         self.activity_tab()
         self.reload()
-        if self.rank_view.catalog:
-            self.tabs.select(self.rank_view.pane)
+        self.show_page(self.dashboard.pane)
         root.after(150, self.poll)
+        root.after_idle(lambda: self.guard(self.startup_fetch))
 
     def page(self, text):
-        box = ttk.Frame(self.tabs, padding=13)
-        self.tabs.add(box, text=text)
+        box = ttk.Frame(self.content, padding=(17, 14))
+        button = tk.Button(self.sidebar, text=text, command=lambda: self.show_page(box), anchor="w",
+                           padx=17, pady=9, relief="flat", bd=0, bg=NAVY, fg="#DDE7F3",
+                           activebackground="#2A425D", activeforeground="white",
+                           highlightthickness=0, font=("Yu Gothic UI", 11))
+        button.pack(fill="x")
+        self.pages[box] = button
         return box
+
+    def show_page(self, pane):
+        if self.current_page is not None:
+            self.current_page.pack_forget()
+            self.pages[self.current_page].configure(bg=NAVY, fg="#DDE7F3")
+        pane.pack(fill="both", expand=True)
+        self.pages[pane].configure(bg="#2A425D", fg="white")
+        self.current_page = pane
+
+    def select_dashboard_url(self, _event=None):
+        self.dashboard.refresh()
+        self.show_page(self.dashboard.pane)
+
+    def fetch(self):
+        self.work("公式APIから取得中…", lambda: collect(self.store, 90), self.completed)
+
+    def startup_fetch(self):
+        if self.store.setting("startup_fetch", "1") != "1":
+            return
+        if not any(row["enabled"] for row in self.store.keywords()):
+            return
+        if not any((self.store.root / f"{name}.dpapi").is_file() and self.store.setting(name + "_property")
+                   for name in ("google", "bing")):
+            return
+        self.work("起動時に検索実績を更新中…",
+                  lambda: collect(self.store, 90),
+                  self.completed)
 
     def button(self, parent, label, action, primary=False):
         ttk.Button(parent, text=label, command=lambda: self.guard(action),
@@ -151,8 +203,7 @@ class Desktop:
         pane = self.page("順位と検索実績")
         buttons = ttk.Frame(pane)
         buttons.pack(fill="x")
-        self.button(buttons, "実績を取得", lambda: self.work("公式APIから取得中…",
-                    lambda: collect(self.store, 90), self.completed), True)
+        self.button(buttons, "実績を取得", self.fetch, True)
         self.button(buttons, "Yahoo!順位を記録", self.manual_rank)
         self.button(buttons, "CSV取込", self.import_csv)
         self.button(buttons, "CSV出力", self.save_csv)
@@ -193,7 +244,6 @@ class Desktop:
         bar.pack(fill="x")
         self.button(bar, "検索語を登録", self.add_terms, True)
         self.button(bar, "サイトを調査", self.research)
-        self.button(bar, "GRC引越しDAT取込", self.import_dat)
         self.button(bar, "選択項目の有効・停止", self.toggle)
         self.button(bar, "選択語を編集", self.edit_keyword)
         self.button(bar, "GRC履歴を表示", self.show_keyword_archive)
@@ -210,8 +260,7 @@ class Desktop:
             ("site", "サイト名", "ネオハート"), ("url", "調査するサイトURL", "https://neoheart.jp/"),
             ("region", "対応地域", ""), ("preferred", "優先キーワード（読点区切り）", "パソコン修理、データ復旧"),
             ("google_property", "Googleプロパティ", "sc-domain:neoheart.jp"),
-            ("bing_property", "BingサイトURL", "https://neoheart.jp/"),
-            ("schedule_time", "計測開始時刻（日本時間）", "09:00")
+            ("bing_property", "BingサイトURL", "https://neoheart.jp/")
         )
         for row, (key, label, default) in enumerate(data):
             variable = tk.StringVar(value=self.store.setting(key, default))
@@ -224,16 +273,28 @@ class Desktop:
         self.button(tool, "設定を保存", self.save_settings, True)
         self.button(tool, "Google OAuth接続", self.connect_google)
         self.button(tool, "Bing APIキー", self.connect_bing)
-        self.button(tool, "メール設定", self.mail_settings)
-        tool = ttk.Frame(pane)
-        tool.pack(fill="x", pady=4)
-        self.button(tool, "Windows定期実行を有効化", lambda: self.schedule(True))
-        self.button(tool, "定期実行を停止", lambda: self.schedule(False))
         self.button(tool, "DBバックアップ", self.backup)
         self.button(tool, "DB復元", self.restore)
         self.connections = ttk.Label(pane, text="", padding=(0, 8))
         self.connections.pack(anchor="w")
-        ttk.Label(pane, text="データ保存先  " + str(self.store.root), wraplength=780).pack(anchor="w")
+        ttk.Label(pane, text="データ保存先  " + str(self.store.root), wraplength=650).pack(anchor="w")
+        pane = self.page("スケジュール・メール")
+        ttk.Label(pane, text="スケジュール・メール", style="ViewTitle.TLabel").pack(anchor="w")
+        self.startup_enabled = tk.BooleanVar(value=self.store.setting("startup_fetch", "1") == "1")
+        ttk.Checkbutton(pane, text="起動時にGoogle・Bingの検索実績を取得する", variable=self.startup_enabled,
+                        command=lambda: self.store.save({"startup_fetch": "1" if self.startup_enabled.get() else "0"})
+                        ).pack(anchor="w", pady=(12, 4))
+        ttk.Label(pane, text="接続済みの取得元と有効な検索語がある場合に実行します。").pack(anchor="w")
+        self.settings["schedule_time"] = tk.StringVar(value=self.store.setting("schedule_time", "09:00"))
+        timing = ttk.Frame(pane)
+        timing.pack(fill="x", pady=(16, 4))
+        ttk.Label(timing, text="計測開始時刻（日本時間）").pack(side="left", padx=(0, 8))
+        ttk.Entry(timing, textvariable=self.settings["schedule_time"], width=8).pack(side="left")
+        tool = ttk.Frame(pane)
+        tool.pack(fill="x", pady=4)
+        self.button(tool, "メール設定", self.mail_settings)
+        self.button(tool, "Windows定期実行を有効化", lambda: self.schedule(True))
+        self.button(tool, "定期実行を停止", lambda: self.schedule(False))
 
     def activity_tab(self):
         pane = self.page("処理履歴")
@@ -266,6 +327,7 @@ class Desktop:
                                      + "   定期実行 " + ("有効" if self.store.setting("schedule_enabled") == "1" else "停止"))
         self.reload_history()
         self.rank_view.refresh()
+        self.dashboard.reload(rows, self.rank_view.catalog)
 
     def history_args(self):
         days = self.filter_days.get()
@@ -473,6 +535,7 @@ class Desktop:
         if not values["site"] or not re.fullmatch(r"(?:[01]\d|2[0-3]):[0-5]\d", values["schedule_time"]):
             raise ValueError("サイト名と計測開始時刻（HH:MM）を確認してください。")
         self.store.save(values)
+        self.dashboard.reload(self.store.keywords(), self.rank_view.catalog)
         self.status.set("設定を保存しました。")
 
     def connect_google(self):

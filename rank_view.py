@@ -9,8 +9,8 @@ from core import JST, keyword
 from grc_history import ENGINE_NAMES
 from grc_store import date_at, describe_rank, export_history, history_catalog, history_overview, history_points
 
-SURFACE, GRID, MUTED, WHITE = "#151E30", "#29374F", "#A3B3CF", "#F4F7FF"
-COLORS = ("#56D6CA", "#FF8C9F", "#8EA8FF")
+SURFACE, GRID, MUTED, WHITE = "#FFFFFF", "#D8E1EB", "#566980", "#F4F7FF"
+COLORS = ("#087D82", "#9B6F11", "#2875BB")
 GAP_TEXT = "検索エンジンごとに、その日最後の有効記録を表示。圏外は下段、欠測は空白。"
 
 
@@ -110,7 +110,7 @@ class RankView:
         for index, engine in enumerate(ENGINE_NAMES):
             ttk.Checkbutton(legend, text=engine, style=f"Engine{index}.TCheckbutton",
                             variable=self.show_engine[index], command=self.draw).pack(side="left", padx=(0, 12))
-        self.canvas = tk.Canvas(main, height=245, bg=SURFACE, highlightthickness=0)
+        self.canvas = tk.Canvas(main, height=252, bg=SURFACE, highlightthickness=0)
         self.canvas.pack(fill="x")
         self.canvas.bind("<Configure>", lambda _: self.draw())
         self.canvas.bind("<Motion>", self.hover)
@@ -136,7 +136,7 @@ class RankView:
             self.search.set("")
         self.filter()
         if focus:
-            self.desktop.tabs.select(self.pane)
+            self.desktop.show_page(self.pane)
 
     def filter(self):
         selected = str(self.selected["id"]) if self.selected else None
@@ -248,12 +248,13 @@ class RankView:
             y = top + (bottom-top)*tick/4
             canvas.create_line(left, y, right, y, fill=GRID)
             canvas.create_text(left-8, y, text=str(axis_step*tick+1), anchor="e", fill=MUTED)
-        canvas.create_rectangle(left, band-8, right, band+8, fill="#202B42", outline="")
+        canvas.create_rectangle(left, band-8, right, band+8, fill="#E8EEF5", outline="")
         canvas.create_text(left-8, band, text="圏外", anchor="e", fill=MUTED)
         ticks = (2,) if first == last else range(5) if last-first >= 12 else (0, 4)
         for step in ticks:
             x = left + (right-left)*step/4
             ordinal = round(first+(last-first)*step/4)
+            canvas.create_line(x, top, x, bottom, fill=GRID)
             canvas.create_text(x, height-15, text=str(date.fromordinal(ordinal)),
                                anchor="w" if step == 0 else "e" if step == 4 else "center", fill=MUTED)
         for data, comparison in ((previous, True), (day_rows, False)):
