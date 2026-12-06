@@ -1,0 +1,26 @@
+# NeoHeart SEO VPS上位版
+
+初期版は管理者向けのGoogle Search Console収集機能です。クライアントごとにプロパティ、検索語ファイル、OAuth認証、SQLiteデータを分けます。VPSからGoogle公式APIにHTTPSで接続し、平均掲載順位・表示回数・クリック数を保存します。Googleが実績を返さない語は欠測のままです。
+
+## 取得頻度と制限
+
+- サイトごとに1,000語まで。Googleの上限とは別の初期運用枠です。検索語を分割して順次照会します。
+- 初回と検索語の変更後は35日分。通常は直近7日分で、停止後は経過日数に応じて最大90日分を再取得します。特定サイトの再取得は collect --site サイトID --days 期間 を使用します。
+- スケジュールは日本時間9時17分、13時17分、17時17分。日本時間で同日に成功済みのサイトは再取得を省略し、失敗したサイトを次の枠で再試行します。
+- Googleには呼び出し枠と負荷枠があります。詳しくは https://developers.google.com/webmaster-tools/limits を参照してください。APIの検索実績は米国太平洋時間の日付で、確定済みデータを保存します。
+
+## VPSの導入
+
+1. Linux VPSに Python 3.10以上、タイムゾーンデータ（tzdata）、CA証明書を用意します。専用システムユーザー neoheartseo を用意し、配布したソースを /opt/neoheart-seo に展開します。
+2. Google Cloudで Search Console API を有効にし、デスクトップアプリ用OAuth JSONを準備します。管理する各サイトについて、Search Consoleの検索パフォーマンスを閲覧できるGoogleアカウントから承認を得ます。Google Workspaceの組織内利用や本番用OAuthが適用できるか確認してください。外部テスト公開では通常7日で再認証が必要です。
+3. ブラウザーのある管理PC上で、展開先から python vps.py authorize CLIENT_JSON SITE_OAUTH_JSON を実行してGoogleの読み取りを承認します。生成ファイルは更新トークンです。SSHによる暗号化転送でVPSに移し、/etc/neoheart-seo/credentials/ 下に所有者 neoheartseo、権限0600で保存します。管理PCでの保管・削除は認証情報の取り扱いに従います。
+4. vps-deploy/sites.example.json を /etc/neoheart-seo/sites.json としてコピーし、各サイトの実際のプロパティを指定します。例示の取引先は実際の承認済みサイトに置き換えてください。検索語ファイルはUTF-8、1行1語です。設定と検索語を専用ユーザーのみが読める権限で配置します。
+5. vps-deploy 内の .service と .timer を /etc/systemd/system/ に配置します。sudo systemctl daemon-reload で登録し、sudo systemctl start neoheart-seo.service で試験取得します。ログは sudo journalctl -u neoheart-seo.service -n 50 で確認します。動作確認後に sudo systemctl enable --now neoheart-seo.timer を実行します。
+
+VPSのデータベースは /var/lib/neoheart-seo/サイトID/seo.sqlite3 です。同じサイトIDを異なるプロパティに転用すると収集を拒否します。利用者別ログインや公開画面は順次追加します。
+
+## Windowsで見る方法
+
+VPS上で権限を持つ運用者が、例えば python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json --data-dir /var/lib/neoheart-seo export neoheart /保存先/neoheart.csv を実行します。CSVをSFTPで管理PCへ取得し、NeoHeart SEO の「順位と検索実績」→「CSV取込」からサイト単位で読み込みます。別会社のCSVを同一のWindowsデータフォルダーに混ぜず、各社用の別データフォルダーを --data-dir で指定して起動してください。保存先の実データや資格情報は配布物に含めません。自動同期と定期メールは将来追加します。
+
+Googleに対する収集はVPSの外向きHTTPSです。データ転送や運用管理にはXServer VPSのSSHを使い、取得用の公開Webポートは必要ありません。SSHの設定は https://vps.xserver.ne.jp/support/manual/man_server_ssh_connect.php を参照してください。

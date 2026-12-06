@@ -1,0 +1,14 @@
+[
+  {
+    "id": "neoheart",
+    "property": "sc-domain:neoheart.jp",
+    "keywords": "neoheart-keywords.txt",
+    "oauth": "credentials/neoheart.json"
+  },
+  {
+    "id": "client-a",
+    "property": "https://example.com/",
+    "keywords": "client-a-keywords.txt",
+    "oauth": "credentials/client-a.json"
+  }
+]

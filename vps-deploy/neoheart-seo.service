@@ -1,0 +1,18 @@
+[Unit]
+Description=NeoHeart SEO Search Console collection
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=neoheartseo
+Group=neoheartseo
+StateDirectory=neoheart-seo
+UMask=0077
+WorkingDirectory=/opt/neoheart-seo
+ExecStart=/usr/bin/python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json --data-dir /var/lib/neoheart-seo collect
+TimeoutStartSec=25min
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes

@@ -1,0 +1,9 @@
+[Unit]
+Description=Check Google Search Console daily in Japan
+
+[Timer]
+OnCalendar=*-*-* 09,13,17:17:00 Asia/Tokyo
+Persistent=true
+
+[Install]
+WantedBy=timers.target

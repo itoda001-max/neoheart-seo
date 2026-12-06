@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 
 ACTIVE_LIMIT = 1000
 JST = timezone(timedelta(hours=9))
-ROOT = Path(os.environ.get("NEOHEART_SEO_DATA", Path(os.environ["LOCALAPPDATA"]) / "NeoHeartSEO"))
+ROOT = Path(os.environ.get("NEOHEART_SEO_DATA", Path(os.environ.get("LOCALAPPDATA", Path.home() / ".local" / "share")) / "NeoHeartSEO"))
 FIELDS = ("day", "query", "engine", "kind", "device", "url", "region", "position",
           "impressions", "clicks", "status")
 
