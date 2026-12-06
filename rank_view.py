@@ -1,16 +1,43 @@
 """Interactive GRC archive browser and rank chart."""
-from datetime import date
+from datetime import date, datetime
+from itertools import groupby
 import math
 import tkinter as tk
 from tkinter import filedialog, ttk
 
-from core import keyword
+from core import JST, keyword
 from grc_history import ENGINE_NAMES
 from grc_store import date_at, describe_rank, export_history, history_catalog, history_overview, history_points
 
 SURFACE, GRID, MUTED, WHITE = "#151E30", "#29374F", "#A3B3CF", "#F4F7FF"
 COLORS = ("#56D6CA", "#FF8C9F", "#8EA8FF")
-GAP_TEXT = "圏外・欠測は線を切り、計測値がある日だけを表示"
+GAP_TEXT = "検索エンジンごとに、その日最後の有効記録を表示。圏外は下段、欠測は空白。"
+
+
+def daily_ranks(points):
+    """Keep each engine's last measured state in JST, ignoring unmeasured slots."""
+    days = {}
+    for stamp, *values in points:
+        ordinal = datetime.fromtimestamp(stamp, JST).date().toordinal()
+        daily = days.setdefault(ordinal, [(None, None)] * len(ENGINE_NAMES))
+        for slot, rank in enumerate(values):
+            previous_stamp, previous_rank = daily[slot]
+            if rank == 0 or rank == -2:
+                continue
+            if previous_stamp is None or stamp > previous_stamp:
+                daily[slot] = (stamp, rank)
+            elif stamp == previous_stamp and rank != previous_rank:
+                daily[slot] = (stamp, None)
+    return {day: tuple(rank for _, rank in states) for day, states in days.items()}
+
+
+
+def prior_day(ordinal):
+    current = date.fromordinal(ordinal)
+    try:
+        return current.replace(year=current.year - 1).toordinal()
+    except ValueError:
+        return None  # February 29 has no same-date match in a common year.
 
 
 class RankView:
@@ -21,11 +48,12 @@ class RankView:
         self.items_by_id = {}
         self.selected = None
         self.points = []
-        self.displayed = {}
+        self.previous_days = {}
         self.plot = {}
         self.stats_loaded = False
         self.search = tk.StringVar()
-        self.range = tk.StringVar(value="全期間")
+        self.range = tk.StringVar(value="90日")
+        self.compare = tk.BooleanVar(value=False)
         self.caption = tk.StringVar(value="取込済みの検索語を選択")
         self.show_engine = [tk.BooleanVar(value=True) for _ in ENGINE_NAMES]
 
@@ -54,18 +82,21 @@ class RankView:
         left, main = ttk.Frame(body, padding=(0, 0, 8, 0)), ttk.Frame(body)
         body.add(left, weight=0)
         body.add(main, weight=4)
-        ttk.Label(left, text="検索語・サイト・URLで検索", style="Muted.TLabel").pack(anchor="w")
+        ttk.Label(left, text="登録URL・検索語で検索", style="Muted.TLabel").pack(anchor="w")
         search = ttk.Entry(left, textvariable=self.search, width=31)
         search.pack(fill="x", pady=(4, 2))
         self.search.trace_add("write", lambda *_: self.filter())
-        self.list = desktop.tree(left, ("query", "site"), ("検索語", "サイト"), (195, 98), 14)
-        self.list.configure(selectmode="browse")
+        self.list = desktop.tree(left, (), (), (), 14)
+        self.list.configure(show="tree headings", selectmode="browse")
+        self.list.heading("#0", text="登録URL  /  検索語")
+        self.list.column("#0", width=315, minwidth=205, stretch=True)
+        self.list.tag_configure("url", foreground=COLORS[0])
         self.list.bind("<<TreeviewSelect>>", self.select)
 
         bar = ttk.Frame(main)
         bar.pack(fill="x")
         ttk.Label(bar, textvariable=self.caption, style="Section.TLabel", wraplength=490).pack(side="left")
-        choice = ttk.Combobox(bar, textvariable=self.range, width=8, values=("全期間", "90日", "28日"),
+        choice = ttk.Combobox(bar, textvariable=self.range, width=8, values=("28日", "90日", "365日", "全期間"),
                               state="readonly")
         choice.pack(side="right")
         choice.bind("<<ComboboxSelected>>", lambda _: self.load_series())
@@ -74,6 +105,8 @@ class RankView:
 
         legend = ttk.Frame(main)
         legend.pack(fill="x", pady=(0, 5))
+        ttk.Checkbutton(legend, text="前年同期間", variable=self.compare,
+                        command=self.reload_comparison).pack(side="right")
         for index, engine in enumerate(ENGINE_NAMES):
             ttk.Checkbutton(legend, text=engine, style=f"Engine{index}.TCheckbutton",
                             variable=self.show_engine[index], command=self.draw).pack(side="left", padx=(0, 12))
@@ -82,11 +115,12 @@ class RankView:
         self.canvas.bind("<Configure>", lambda _: self.draw())
         self.canvas.bind("<Motion>", self.hover)
         self.canvas.bind("<Leave>", lambda _: self.canvas.delete("hover"))
-        ttk.Label(main, text=GAP_TEXT, style="Muted.TLabel").pack(anchor="w", pady=(4, 0))
+        self.chart_note = ttk.Label(main, text=GAP_TEXT, style="Muted.TLabel")
+        self.chart_note.pack(anchor="w", pady=(4, 0))
         self.table = desktop.tree(main, ("stamp", "google", "yahoo", "bing"),
             ("最近の計測日時（日本時間）", *ENGINE_NAMES), (188, 80, 110, 75), 5)
 
-    def refresh(self, focus=False, search_query=None):
+    def refresh(self, focus=False, search_query=None, search_url=None):
         self.catalog = history_catalog(self.store)
         self.items_by_id = {str(row["id"]): row for row in self.catalog}
         if not self.stats_loaded or focus:
@@ -97,7 +131,7 @@ class RankView:
                                      if stats["first"] is not None else "—")
             self.stats_loaded = True
         if search_query is not None:
-            self.search.set(search_query)
+            self.search.set(" ".join(filter(None, (search_url, search_query))))
         elif focus:
             self.search.set("")
         self.filter()
@@ -106,14 +140,20 @@ class RankView:
 
     def filter(self):
         selected = str(self.selected["id"]) if self.selected else None
-        items = []
-        token = keyword(self.search.get())
-        for row in self.catalog:
-            if token in keyword(" ".join((row["query"], row["site"], row["url"]))):
-                items.append(row)
+        tokens = keyword(self.search.get()).split()
+        items = [
+            row for row in self.catalog
+            if all(token in keyword(f'{row["url"]} {row["site"]} {row["query"]}') for token in tokens)
+        ]
+        items.sort(key=lambda row: (row["url"].casefold(), row["url"], row["search_key"], row["item_id"]))
         self.list.delete(*self.list.get_children())
-        for row in items:
-            self.list.insert("", "end", iid=str(row["id"]), values=(row["query"], row["site"]))
+        for index, (url, records) in enumerate(groupby(items, key=lambda row: row["url"])):
+            group = list(records)
+            folder = f"url:{index}"
+            self.list.insert("", "end", iid=folder, text=f"{url}  ({len(group)})",
+                             open=bool(tokens) or index == 0, tags=("url",))
+            for row in group:
+                self.list.insert(folder, "end", iid=str(row["id"]), text=row["query"])
         if items:
             first = selected if selected and self.list.exists(selected) else str(items[0]["id"])
             self.list.selection_set(first)
@@ -125,21 +165,38 @@ class RankView:
 
     def select(self, _event=None):
         items = self.list.selection()
+        if items and items[0].startswith("url:"):
+            self.list.item(items[0], open=True)
+            children = self.list.get_children(items[0])
+            if children:
+                self.list.selection_set(children[0])
+                self.list.see(children[0])
+            return
         selected = self.items_by_id.get(items[0]) if items else None
         if selected is not None and selected == self.selected and self.points:
             return
         self.selected = selected
         self.load_series()
 
+    def reload_comparison(self):
+        if self.compare.get() and self.range.get() == "全期間":
+            self.range.set("365日")
+        self.load_series()
+
     def load_series(self):
-        days = {"全期間": 0, "90日": 90, "28日": 28}[self.range.get()]
+        days = {"全期間": 0, "365日": 365, "90日": 90, "28日": 28}[self.range.get()]
+        if not days and self.compare.get():
+            self.compare.set(False)
         self.points = history_points(self.store, self.selected["id"], days) if self.selected else []
+        self.previous_days = {}
+        if self.compare.get() and self.selected and self.points:
+            self.previous_days = daily_ranks(history_points(self.store, self.selected["id"]))
         self.table.delete(*self.table.get_children())
         for stamp, *values in self.points[-160:][::-1]:
             self.table.insert("", "end", values=(date_at(stamp, True), *(describe_rank(value) for value in values)))
         if self.selected:
-            self.caption.set(self.selected["query"])
-            self.detail["text"] = (f'{self.selected["site"]}  ·  {self.selected["url"]}'
+            self.caption.set(self.selected["url"])
+            self.detail["text"] = (f'{self.selected["query"]}  ·  {self.selected["site"]}'
                                    f'  ·  項目 {self.selected["item_id"]}  ·  {len(self.points):,}記録')
         else:
             self.caption.set("検索語を選択")
@@ -156,73 +213,114 @@ class RankView:
             canvas.create_text(width/2, height/2, fill=MUTED, text="表示する順位履歴を選択してください。",
                                font=("Yu Gothic UI", 11))
             return
-        # Preserve raw samples in the table and CSV. Display the last recorded
-        # sample of each Japanese calendar day. A missing rank does not bridge two days.
-        day_rows = {}
-        for stamp, *values in self.points:
-            day = date.fromisoformat(date_at(stamp)).toordinal()
-            day_rows[day] = values
+        day_rows = daily_ranks(self.points)
         first, last = min(day_rows), max(day_rows)
-        positives = [rank for row in day_rows.values() for rank, show in zip(row, enabled) if rank > 0 and show]
-        if not positives:
+        if self.range.get() != "全期間":
+            first = last - int(self.range.get()[:-1]) + 1
+        previous = {}
+        if self.compare.get():
+            for ordinal in range(first, last+1):
+                reference = prior_day(ordinal)
+                if reference in self.previous_days:
+                    previous[ordinal] = self.previous_days[reference]
+            reference_first, reference_last = prior_day(first), prior_day(last)
+            period = (f"{date.fromordinal(reference_first)} 〜 {date.fromordinal(reference_last)}"
+                      if reference_first and reference_last else "前年同期間（2月29日は照合なし）")
+            self.chart_note["text"] = f"実線  選択期間    破線  {period}" + ("" if previous else "    前年の記録なし")
+        else:
+            self.chart_note["text"] = GAP_TEXT
+        measured = [rank for data in (day_rows, previous) for row in data.values()
+                    for rank, show in zip(row, enabled) if rank is not None and show]
+        if not measured:
             canvas.create_text(width/2, height/2, fill=MUTED,
-                               text="この期間にはグラフに表示できる順位がありません。", font=("Yu Gothic UI", 11))
+                               text="選択条件の計測記録がありません。", font=("Yu Gothic UI", 11))
             return
-        left, right, top, bottom = 52, width-20, 20, height-36
-        axis_step = max(1, math.ceil((max(positives)-1)/4))
+        left, right, top, bottom = 56, width-22, 20, height-63
+        band = bottom + 20
+        positives = [rank for rank in measured if rank > 0]
+        axis_step = max(1, math.ceil((max(positives, default=1)-1)/4))
         axis_max = axis_step*4 + 1
         span = max(last-first, 1)
-        self.plot = {"left": left, "right": right, "first": first, "span": span, "rows": day_rows}
+        plot_left = (left+right)/2 if last == first else left
+        self.plot = {"left": plot_left, "right": right, "first": first, "span": span,
+                     "rows": day_rows, "comparison": previous, "single": last == first}
         for tick in range(5):
             y = top + (bottom-top)*tick/4
             canvas.create_line(left, y, right, y, fill=GRID)
             canvas.create_text(left-8, y, text=str(axis_step*tick+1), anchor="e", fill=MUTED)
-        for step in range(5):
+        canvas.create_rectangle(left, band-8, right, band+8, fill="#202B42", outline="")
+        canvas.create_text(left-8, band, text="圏外", anchor="e", fill=MUTED)
+        ticks = (2,) if first == last else range(5) if last-first >= 12 else (0, 4)
+        for step in ticks:
             x = left + (right-left)*step/4
             ordinal = round(first+(last-first)*step/4)
-            if step in (0, 4) or last-first >= 12:
-                canvas.create_text(x, height-15, text=str(date.fromordinal(ordinal)),
-                                   anchor="w" if step == 0 else "e" if step == 4 else "center", fill=MUTED)
-        for index, visible in enumerate(enabled):
-            if not visible:
-                continue
-            previous = None
-            fragment = []
-            for ordinal, values in sorted(day_rows.items()):
-                value = values[index]
-                if value <= 0 or (previous is not None and ordinal-previous > 1):
-                    self.segment(fragment, COLORS[index])
-                    fragment = []
-                if value > 0:
-                    x = left + (right-left)*(ordinal-first)/span
-                    y = top + (bottom-top)*(value-1)/(axis_max-1)
-                    fragment.extend((x, y))
-                previous = ordinal
-            self.segment(fragment, COLORS[index])
+            canvas.create_text(x, height-15, text=str(date.fromordinal(ordinal)),
+                               anchor="w" if step == 0 else "e" if step == 4 else "center", fill=MUTED)
+        for data, comparison in ((previous, True), (day_rows, False)):
+            sorted_days = sorted(data.items())
+            for index, visible in enumerate(enabled):
+                if not visible:
+                    continue
+                prev_day = None
+                fragment = []
+                for ordinal, values in sorted_days:
+                    value = values[index]
+                    x = plot_left + (right-left)*(ordinal-first)/span
+                    if value is None or value == -1 or (prev_day is not None and ordinal-prev_day > 1):
+                        self.segment(fragment, COLORS[index], comparison)
+                        fragment = []
+                    if value == -1:
+                        y = band+(index-1)*4
+                        canvas.create_oval(x-1.7, y-1.7, x+1.7, y+1.7,
+                                           fill="" if comparison else COLORS[index],
+                                           outline=COLORS[index], tags="out-of-range")
+                    elif value is not None:
+                        y = top + (bottom-top)*(value-1)/(axis_max-1)
+                        fragment.extend((x, y))
+                    prev_day = ordinal
+                self.segment(fragment, COLORS[index], comparison)
 
-    def segment(self, points, color):
+    def segment(self, points, color, comparison=False):
         if len(points) > 2:
-            self.canvas.create_line(*points, fill=color, width=1.6)
+            style = {"dash": (4, 4), "tags": "prior-series"} if comparison else {"tags": "current-series"}
+            self.canvas.create_line(*points, fill=color, width=1.35 if comparison else 2.0, **style)
         elif points:
             x, y = points
-            self.canvas.create_oval(x-1.8, y-1.8, x+1.8, y+1.8, fill=color, outline="")
+            self.canvas.create_oval(x-2, y-2, x+2, y+2, fill="" if comparison else color, outline=color,
+                                    tags="prior-series" if comparison else "current-series")
 
     def hover(self, event):
         self.canvas.delete("hover")
         if not self.plot:
             return
         left, right, first, span, rows = (self.plot[k] for k in ("left", "right", "first", "span", "rows"))
-        if not left <= event.x <= right:
-            return
-        ordinal = round(first + span*(event.x-left)/(right-left))
+        if self.plot["single"]:
+            if abs(event.x-left) > 10:
+                return
+            ordinal = first
+        else:
+            if not left <= event.x <= right:
+                return
+            ordinal = round(first + span*(event.x-left)/(right-left))
+        prior = self.plot["comparison"].get(ordinal)
         values = rows.get(ordinal)
-        if values is None:
+        if values is None and prior is None:
             return
         self.canvas.create_line(event.x, 12, event.x, self.canvas.winfo_height()-34,
                                 fill=MUTED, dash=(3, 4), tags="hover")
         info = [str(date.fromordinal(ordinal))]
-        info.extend(f"{engine}  {describe_rank(value)}" for engine, value in zip(ENGINE_NAMES, values))
-        x = min(event.x+12, max(8, self.canvas.winfo_width()-148))
+        if self.compare.get() and (reference := prior_day(ordinal)) is not None:
+            info.append("前年 " + str(date.fromordinal(reference)))
+        def rank_at(record, index):
+            value = record[index] if record is not None else None
+            return describe_rank(value) if value is not None else "欠測"
+        for index, engine in enumerate(ENGINE_NAMES):
+            if self.show_engine[index].get():
+                current = f"{engine}  {rank_at(values, index)}"
+                if self.compare.get():
+                    current += f"  /  前年 {rank_at(prior, index)}"
+                info.append(current)
+        x = min(event.x+12, max(8, self.canvas.winfo_width()-220))
         item = self.canvas.create_text(x, 14, text="\n".join(info), anchor="nw",
                                        fill=WHITE, font=("Yu Gothic UI", 9), tags="hover")
         x1, y1, x2, y2 = self.canvas.bbox(item)

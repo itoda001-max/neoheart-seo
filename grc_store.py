@@ -71,7 +71,7 @@ def import_archives(store, previews):
 
 def history_catalog(store):
     with store.connect() as db:
-        return list(db.execute("SELECT id,item_id,site,url,query,search_key FROM grc_series ORDER BY search_key,site,id"))
+        return list(db.execute("SELECT id,item_id,site,url,query,search_key FROM grc_series ORDER BY url COLLATE NOCASE, url, search_key, item_id"))
 
 
 def history_overview(store):

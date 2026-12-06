@@ -381,8 +381,8 @@ class Desktop:
         selected = self.keywords.selection()
         if len(selected) != 1:
             raise ValueError("GRC順位履歴を表示する検索語を1件選択してください。")
-        query = self.keywords.item(selected[0], "values")[2]
-        self.rank_view.refresh(focus=True, search_query=query)
+        item = self.keywords.item(selected[0], "values")
+        self.rank_view.refresh(focus=True, search_query=item[2], search_url=item[3])
 
     def import_dat(self):
         paths = filedialog.askopenfilenames(
