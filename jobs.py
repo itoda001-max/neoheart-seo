@@ -8,7 +8,7 @@ import ssl
 import subprocess
 import sys
 
-from core import now
+from core import keyword, now
 from providers import Bing, Google, secret_read
 
 TASK_KEY = "NeoHeart SEO - Windows"
@@ -46,7 +46,8 @@ def adapters(store):
 
 
 def collect(store, days=35, planned=None):
-    queries = [r["query"] for r in store.keywords() if r["enabled"]]
+    queries = sorted({r["query"] for r in store.keywords() if r["enabled"]})
+    requested = len({keyword(query) for query in queries})
     if not queries:
         raise ValueError("有効なキーワードを登録してください。")
     sources = list(adapters(store))
@@ -61,7 +62,8 @@ def collect(store, days=35, planned=None):
         try:
             rows = provider.collect(queries, end-timedelta(days=days-1), end)
             count = store.add_rows(rows, refresh=True)
-            message = "%s %s" % (provider.name, ("%s行" % count) if count else "取得対象データなし")
+            matched = len({keyword(row["query"]) for row in rows})
+            message = f"{provider.name} {matched:,}/{requested:,}語に実績あり（{count:,}行を保存）"
             if job:
                 finish(store, job, "done", message)
             store.log("計測", message)

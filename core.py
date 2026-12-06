@@ -9,7 +9,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
-ACTIVE_LIMIT = 60
+ACTIVE_LIMIT = 1000
 JST = timezone(timedelta(hours=9))
 ROOT = Path(os.environ.get("NEOHEART_SEO_DATA", Path(os.environ["LOCALAPPDATA"]) / "NeoHeartSEO"))
 FIELDS = ("day", "query", "engine", "kind", "device", "url", "region", "position",
@@ -143,6 +143,14 @@ class Store:
         with self.connect() as db:
             db.executemany("UPDATE keywords SET enabled=1 WHERE rowid=?", ((rid,) for rid in rowids))
             self.check_enabled_limit(db)
+
+    def enable_grc_keywords(self):
+        with self.connect() as db:
+            db.execute("""UPDATE keywords SET enabled=1 WHERE enabled=0 AND EXISTS (
+                          SELECT 1 FROM grc_series AS grc WHERE grc.search_key=keywords.norm
+                          AND grc.url=keywords.url AND grc.site=keywords.site)""")
+            self.check_enabled_limit(db)
+            return db.execute("SELECT count(DISTINCT norm) FROM keywords WHERE enabled=1").fetchone()[0]
 
     def edit_keyword(self, rowid, site, url, query, group):
         if not keyword(query) or len(query) > 500:

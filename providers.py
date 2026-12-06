@@ -118,6 +118,22 @@ def google_authorize(client_path):
     return {"id": client["client_id"], "secret": client["client_secret"], "refresh": tokens["refresh_token"]}
 
 
+def google_query_filters(queries):
+    """Bound each RE2 expression, including original spellings from the archive."""
+    variants = sorted({value for query in queries for value in (query, keyword(query)) if value})
+    batch, size = [], 0
+    for variant in variants:
+        escaped = re.escape(variant).replace(r"\ ", r"\s+")
+        length = len(escaped.encode("utf-8")) + 1
+        if batch and (len(batch) >= 40 or size + length > 3000):
+            yield "(?i)^(?:" + "|".join(batch) + ")$"
+            batch, size = [], 0
+        batch.append(escaped)
+        size += length
+    if batch:
+        yield "(?i)^(?:" + "|".join(batch) + ")$"
+
+
 class Google:
     name = "Google"
 
@@ -130,21 +146,26 @@ class Google:
                                      "refresh_token": self.creds["refresh"]}, form=True)["access_token"]
         endpoint = "https://www.googleapis.com/webmasters/v3/sites/" + quote(self.property, safe="") + "/searchAnalytics/query"
         wanted = {keyword(q) for q in queries}
-        results = []
-        for offset in (0, 25000):
-            body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "type": "web",
-                    "dimensions": ["date", "query", "device"], "rowLimit": 25000,
-                    "startRow": offset, "dataState": "final"}
-            rows = request_json(endpoint, body, {"Authorization": "Bearer " + token}).get("rows", [])
-            for row in rows:
-                day, query, device = row["keys"]
-                if keyword(query) in wanted:
-                    results.append(clean_row(dict(day=day, query=query, device=device, url="",
-                        engine=self.name, kind="平均", position=row["position"],
-                        impressions=row["impressions"], clicks=row["clicks"])))
-            if len(rows) < 25000:
-                break
-        return results
+        results = {}
+        for expression in google_query_filters(queries):
+            offset = 0
+            while True:
+                body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "type": "web",
+                        "dimensions": ["date", "query", "device"], "rowLimit": 25000,
+                        "startRow": offset, "dataState": "final",
+                        "dimensionFilterGroups": [{"filters": [{"dimension": "query",
+                            "operator": "includingRegex", "expression": expression}]}]}
+                rows = request_json(endpoint, body, {"Authorization": "Bearer " + token}).get("rows", [])
+                for row in rows:
+                    day, query, device = row["keys"]
+                    if keyword(query) in wanted:
+                        results[day, query, device] = clean_row(dict(day=day, query=query, device=device, url="",
+                            engine=self.name, kind="平均", position=row["position"],
+                            impressions=row["impressions"], clicks=row["clicks"]))
+                if len(rows) < 25000:
+                    break
+                offset += 25000
+        return list(results.values())
 
 
 class Bing:

@@ -186,15 +186,26 @@ class Desktop:
             self.reload()
             self.fetch()
 
+        def activate_grc():
+            self.store.enable_grc_keywords()
+            window.destroy()
+            self.reload()
+            if any(row["enabled"] for row in self.store.keywords()):
+                self.fetch()
+            else:
+                self.status.set("有効にできるGRCキーワードがありません。")
+
         self.button(bar, "有効にして取得", confirm, True)
+        if self.rank_view.catalog:
+            self.button(bar, "GRC全件を有効にして取得", activate_grc)
         self.button(bar, "キャンセル", window.destroy)
 
     def startup_update(self, manual=False):
-        url = self.store.setting("update_url", RELEASE["update_url"])
+        url = RELEASE["update_url"]
         executable = updater.executable_path()
-        if not url or executable is None:
+        if executable is None:
             if manual:
-                self.status.set("配布版の実行ファイルを使用し、更新URLを設定してください。")
+                self.status.set("本体の更新確認には配布版の実行ファイルを使用してください。")
             else:
                 self.startup_fetch()
             return
@@ -227,17 +238,6 @@ class Desktop:
                 self.startup_fetch()
 
         self.work("ソフト本体の更新を確認中…", check, checked)
-
-    def save_update_url(self):
-        url = updater.validate_feed(self.update_url.get().strip())
-        self.update_url.set(url)
-        self.store.save({"update_url": url})
-        self.status.set("更新URLを保存しました。起動時に新版を確認します。")
-
-    def disable_updates(self):
-        self.store.save({"update_url": ""})
-        self.update_url.set("")
-        self.status.set("本体の自動更新を停止しました。")
 
     def startup_fetch(self):
         if self.store.setting("startup_fetch", "0") != "1":
@@ -353,6 +353,9 @@ class Desktop:
         self.button(bar, "選択項目の有効・停止", self.toggle)
         self.button(bar, "選択語を編集", self.edit_keyword)
         self.button(bar, "GRC履歴を表示", self.show_keyword_archive)
+        grc_bar = ttk.Frame(pane)
+        grc_bar.pack(fill="x", pady=(6, 0))
+        self.button(grc_bar, "GRC取込キーワードをすべて有効化", self.enable_grc_keywords)
         ttk.Label(pane, text="調査した候補は確認画面から選んで登録できます。").pack(anchor="w", pady=(8, 0))
         self.keywords = self.tree(pane, ("enabled", "site", "query", "url", "group"),
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
@@ -385,14 +388,11 @@ class Desktop:
         self.connections.pack(anchor="w")
         ttk.Label(pane, text="データ保存先  " + str(self.store.root), wraplength=650).pack(anchor="w")
         ttk.Label(pane, text="ソフト本体の自動更新", style="Section.TLabel").pack(anchor="w", pady=(13, 2))
-        ttk.Label(pane, text="起動時に指定のHTTPS URLから新版を確認します。").pack(anchor="w")
-        self.update_url = tk.StringVar(value=self.store.setting("update_url", RELEASE["update_url"]))
-        ttk.Entry(pane, textvariable=self.update_url, width=65).pack(fill="x", pady=(2, 4))
+        ttk.Label(pane, text="起動時に配布元の新版を確認します。").pack(anchor="w")
+        ttk.Label(pane, text=RELEASE["update_url"]).pack(anchor="w", pady=(2, 4))
         update_bar = ttk.Frame(pane)
         update_bar.pack(fill="x")
-        self.button(update_bar, "更新URLを保存", self.save_update_url)
         self.button(update_bar, "本体の更新を確認", lambda: self.startup_update(manual=True))
-        self.button(update_bar, "本体の自動更新を停止", self.disable_updates)
         pane = self.page("スケジュール・メール")
         ttk.Label(pane, text="スケジュール・メール", style="ViewTitle.TLabel").pack(anchor="w")
         self.startup_enabled = tk.BooleanVar(value=self.store.setting("startup_fetch", "0") == "1")
@@ -597,6 +597,10 @@ class Desktop:
         rows = [(self.store.setting("site"), self.store.setting("url"), q, "") for q in split_terms(text)]
         added = self.store.add_keywords(rows)
         self.completed(f"{added}件を新規登録しました。")
+
+    def enable_grc_keywords(self):
+        count = self.store.enable_grc_keywords()
+        self.completed(f"有効キーワードは全体で{count:,}語です。取得ボタンから検索実績を更新できます。")
 
     def toggle(self):
         self.store.toggle(map(int, self.keywords.selection()))
