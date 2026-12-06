@@ -140,7 +140,7 @@ class Google:
     def __init__(self, creds, property_name):
         self.creds, self.property = creds, property_name
 
-    def collect(self, queries, start, end):
+    def collect(self, queries, start, end, *, fresh=False):
         token = request_json(TOKEN, {"grant_type": "refresh_token", "client_id": self.creds["id"],
                                      "client_secret": self.creds["secret"],
                                      "refresh_token": self.creds["refresh"]}, form=True)["access_token"]
@@ -152,7 +152,7 @@ class Google:
             while True:
                 body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "type": "web",
                         "dimensions": ["date", "query", "device"], "rowLimit": 25000,
-                        "startRow": offset, "dataState": "final",
+                        "startRow": offset, "dataState": "all" if fresh else "final",
                         "dimensionFilterGroups": [{"filters": [{"dimension": "query",
                             "operator": "includingRegex", "expression": expression}]}]}
                 rows = request_json(endpoint, body, {"Authorization": "Bearer " + token}).get("rows", [])

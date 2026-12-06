@@ -61,8 +61,7 @@ def read_credentials(path):
     return credentials
 
 
-def collect_site(root, site, manual_days=None):
-    store = site_store(root, site)
+def site_queries(site):
     unique = {}
     for line in site["keywords"].read_text(encoding="utf-8-sig").splitlines():
         query = line.strip()
@@ -70,6 +69,33 @@ def collect_site(root, site, manual_days=None):
             unique.setdefault(keyword(query), query)
     if not 1 <= len(unique) <= VPS_KEYWORD_LIMIT or any(len(query) > 500 for query in unique.values()):
         raise ValueError(f"検索語は1～{VPS_KEYWORD_LIMIT:,}語、1語500文字以内で指定してください。")
+    return unique
+
+
+def preview_today(site):
+    """Display the current PT date's search performance, including incomplete data."""
+    queries = site_queries(site)
+    day = now().astimezone(ZoneInfo("America/Los_Angeles")).date()
+    provider = Google(read_credentials(site["oauth"]), site["property"])
+    rows = provider.collect(list(queries.values()), day, day, fresh=True)
+    totals = {}
+    for row in rows:
+        term = keyword(row["query"])
+        rank_total, impressions = totals.get(term, (0, 0))
+        totals[term] = rank_total + row["position"] * row["impressions"], impressions + row["impressions"]
+    print(f"{site['id']} | {day}（米国太平洋時間） | 平均掲載順位・速報")
+    if not totals:
+        print(f"当日分は未取得です（{len(queries):,}語を照会、結果0語）。")
+        return
+    print("検索語\t平均掲載順位\t表示回数")
+    for term, (rank_total, impressions) in sorted(totals.items()):
+        if impressions:
+            print(f"{queries[term]}\t{rank_total / impressions:.2f}\t{impressions:,}")
+
+
+def collect_site(root, site, manual_days=None):
+    store = site_store(root, site)
+    unique = site_queries(site)
     signature = json.dumps(sorted(unique.values()), ensure_ascii=False)
     # Google documents Search Analytics dates in Pacific time.
     current = now()
@@ -112,6 +138,8 @@ def main():
     run = commands.add_parser("collect")
     run.add_argument("--site")
     run.add_argument("--days", type=int, choices=range(1, 91), metavar="1..90")
+    preview = commands.add_parser("today", help="当日の速報を確認する（履歴DBへ保存しない）")
+    preview.add_argument("site")
     export = commands.add_parser("export")
     export.add_argument("site")
     export.add_argument("output", type=Path)
@@ -123,6 +151,11 @@ def main():
             json.dump(creds, stream)
         return 0
     sites = read_sites(args.config)
+    if args.command == "today":
+        if args.site not in sites:
+            parser.error("指定されたサイトIDがありません。")
+        preview_today(sites[args.site])
+        return 0
     if args.command == "export":
         if args.site not in sites:
             parser.error("指定されたサイトIDがありません。")

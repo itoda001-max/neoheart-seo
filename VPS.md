@@ -19,6 +19,10 @@
 
 VPSのデータベースは /var/lib/neoheart-seo/サイトID/seo.sqlite3 です。同じサイトIDを異なるプロパティに転用すると収集を拒否します。利用者別ログインや公開画面は順次追加します。
 
+## 当日の平均掲載順位を確認する
+
+VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json today neoheart を実行します。Search Consoleの日付は米国太平洋時間で、当日分は速報として表示します。表示回数で重み付けし、端末をまたいだキーワード別平均順位を計算します。速報の行は確定履歴に保存しません。Googleから当日分が返らなければ、未取得を表示します。
+
 ## Windowsで見る方法
 
 VPS上で権限を持つ運用者が、例えば python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json --data-dir /var/lib/neoheart-seo export neoheart /保存先/neoheart.csv を実行します。CSVをSFTPで管理PCへ取得し、NeoHeart SEO の「順位と検索実績」→「CSV取込」からサイト単位で読み込みます。別会社のCSVを同一のWindowsデータフォルダーに混ぜず、各社用の別データフォルダーを --data-dir で指定して起動してください。保存先の実データや資格情報は配布物に含めません。自動同期と定期メールは将来追加します。
