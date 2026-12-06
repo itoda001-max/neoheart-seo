@@ -14,14 +14,22 @@ from providers import Bing, Google, secret_read
 TASK_KEY = "NeoHeart SEO - Windows"
 
 
-def windows_schedule(enable):
+def windows_schedule(enable, data_dir=None):
     if not getattr(sys, "frozen", False):
         raise ValueError("予約登録には配布版の実行ファイルを使用してください。")
+    import hashlib
+    from core import ROOT
+    task = TASK_KEY
+    launch = [sys.executable, "--scheduled"]
+    if data_dir is not None and Path(data_dir).resolve() != ROOT.resolve():
+        absolute = str(Path(data_dir).resolve())
+        task += " - " + hashlib.sha256(absolute.casefold().encode()).hexdigest()[:10]
+        launch.extend(("--data-dir", absolute))
     if enable:
-        command = ["/Create", "/F", "/TN", TASK_KEY, "/SC", "MINUTE", "/MO", "30",
-                   "/TR", '"' + sys.executable + '" --scheduled', "/IT"]
+        command = ["/Create", "/F", "/TN", task, "/SC", "MINUTE", "/MO", "30",
+                   "/TR", subprocess.list2cmdline(launch), "/IT"]
     else:
-        command = ["/Delete", "/TN", TASK_KEY, "/F"]
+        command = ["/Delete", "/TN", task, "/F"]
     result = subprocess.run(["schtasks.exe", *command], capture_output=True, timeout=20,
                             creationflags=subprocess.CREATE_NO_WINDOW)
     if result.returncode and enable:

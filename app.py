@@ -11,11 +11,13 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import grc
 from core import FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
+from grc_store import import_archives, date_at
+from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
 from jobs import collect, period, scheduled_cycle, send_report, windows_schedule
 from providers import google_authorize, secret_read, secret_save, suggestions
 
 VERSION = json.loads((Path(__file__).parent / "version.json").read_text(encoding="utf-8"))["version"]
-NAVY, TEXT, TEAL, PAPER = "#163248", "#294457", "#147D77", "#F2F6F8"
+NAVY, TEXT, TEAL, PAPER = "#0B1220", "#EDF3FF", "#56D6CA", "#101829"
 
 
 class Desktop:
@@ -28,28 +30,61 @@ class Desktop:
         root.configure(bg=PAPER)
         style = ttk.Style(root)
         style.theme_use("clam")
-        style.configure(".", font=("Yu Gothic UI", 10), foreground=TEXT, background=PAPER)
-        style.configure("Treeview", rowheight=28, background="white", fieldbackground="white")
-        style.configure("Treeview.Heading", background="#E2EDF0", font=("Yu Gothic UI", 10, "bold"))
-        style.configure("Primary.TButton", background=TEAL, foreground="white", padding=(12, 6))
-        style.map("Primary.TButton", background=[("active", "#096660")])
-        style.configure("TButton", padding=(9, 5))
-        style.configure("TNotebook.Tab", padding=(15, 7))
-        header = tk.Frame(root, bg=NAVY, padx=24, pady=11)
+        style.configure(".", font=("Yu Gothic UI", 10), foreground=TEXT, background=PAPER,
+                        bordercolor=GRID, lightcolor=GRID, darkcolor=GRID)
+        style.configure("Treeview", rowheight=29, background=SURFACE, fieldbackground=SURFACE, foreground=TEXT)
+        style.map("Treeview", background=[("selected", "#24426C")], foreground=[("selected", "#FFFFFF")])
+        style.configure("Treeview.Heading", background="#1D2940", foreground="#B7C8E4",
+                        font=("Yu Gothic UI", 9, "bold"), padding=(5, 5))
+        style.map("Treeview.Heading", background=[("active", "#263754")])
+        style.configure("TEntry", fieldbackground=SURFACE, foreground=TEXT, insertcolor=TEXT, padding=4)
+        style.configure("TCombobox", fieldbackground=SURFACE, foreground=TEXT, arrowcolor=MUTED, padding=3)
+        style.map("TCombobox", fieldbackground=[("readonly", SURFACE)],
+                  foreground=[("readonly", TEXT)], selectbackground=[("readonly", SURFACE)],
+                  selectforeground=[("readonly", TEXT)])
+        root.option_add("*TCombobox*Listbox.background", SURFACE)
+        root.option_add("*TCombobox*Listbox.foreground", TEXT)
+        root.option_add("*TCombobox*Listbox.selectBackground", "#24426C")
+        style.configure("TButton", background="#1D2940", foreground=TEXT, padding=(11, 6))
+        style.map("TButton", background=[("active", "#2D4060")])
+        style.configure("Primary.TButton", background=TEAL, foreground="#102528",
+                        font=("Yu Gothic UI", 10, "bold"), padding=(12, 6))
+        style.map("Primary.TButton", background=[("active", "#80E3D8")])
+        style.configure("TNotebook", background=PAPER, borderwidth=0)
+        style.configure("TNotebook.Tab", background=NAVY, foreground=MUTED, padding=(15, 8))
+        style.map("TNotebook.Tab", background=[("selected", "#213351")],
+                  foreground=[("selected", TEXT)])
+        style.configure("TScrollbar", background="#23334C", troughcolor=NAVY, arrowcolor=MUTED)
+        style.configure("TPanedwindow", background=PAPER)
+        style.configure("ViewTitle.TLabel", font=("Yu Gothic UI", 21, "bold"))
+        style.configure("Section.TLabel", font=("Yu Gothic UI", 13, "bold"))
+        style.configure("Muted.TLabel", foreground=MUTED)
+        style.configure("Card.TFrame", background=SURFACE, relief="solid", borderwidth=1)
+        style.configure("Stat.TLabel", background=SURFACE, font=("Yu Gothic UI", 15, "bold"))
+        style.configure("CardMuted.TLabel", background=SURFACE, foreground=MUTED)
+        for index, color in enumerate(COLORS):
+            style.configure(f"Engine{index}.TCheckbutton", foreground=color, indicatorbackground=SURFACE)
+            style.map(f"Engine{index}.TCheckbutton", indicatorcolor=[("selected", color)])
+        header = tk.Frame(root, bg=NAVY, padx=24, pady=14)
         header.pack(fill="x")
-        tk.Label(header, text="NeoHeart SEO", bg=NAVY, fg="white",
-                 font=("Yu Gothic UI", 22, "bold")).pack(side="left")
-        tk.Label(header, text="Windows 基本版  " + VERSION, bg=NAVY, fg="#BBDFDE",
+        tk.Label(header, text="NEOHEART", bg=NAVY, fg=TEAL,
+                 font=("Segoe UI", 15, "bold")).pack(side="left")
+        tk.Label(header, text=" / SEO Console", bg=NAVY, fg=TEXT,
+                 font=("Segoe UI", 15)).pack(side="left")
+        tk.Label(header, text="Windows 基本版  " + VERSION, bg=NAVY, fg=MUTED,
                  font=("Yu Gothic UI", 10)).pack(side="right")
         self.status = tk.StringVar(value="「設定」でサイトと取得元を登録できます。")
         ttk.Label(root, textvariable=self.status, padding=(18, 8)).pack(side="bottom", fill="x")
         self.tabs = ttk.Notebook(root)
         self.tabs.pack(fill="both", expand=True, padx=15, pady=(12, 2))
         self.history_tab()
+        self.rank_view = RankView(self)
         self.keyword_tab()
         self.setup_tab()
         self.activity_tab()
         self.reload()
+        if self.rank_view.catalog:
+            self.tabs.select(self.rank_view.pane)
         root.after(150, self.poll)
 
     def page(self, text):
@@ -144,7 +179,7 @@ class Desktop:
         urlbar.pack(fill="x")
         ttk.Label(urlbar, text="対象URL").pack(side="left", padx=(0, 6))
         ttk.Entry(urlbar, textvariable=self.filter_url, width=44).pack(side="left")
-        self.chart = tk.Canvas(pane, height=220, bg="white", highlightthickness=0)
+        self.chart = tk.Canvas(pane, height=220, bg=SURFACE, highlightthickness=0)
         self.chart.pack(fill="x", pady=(7, 0))
         self.chart.bind("<Configure>", lambda _: self.draw())
         self.rows = []
@@ -161,6 +196,7 @@ class Desktop:
         self.button(bar, "GRC引越しDAT取込", self.import_dat)
         self.button(bar, "選択項目の有効・停止", self.toggle)
         self.button(bar, "選択語を編集", self.edit_keyword)
+        self.button(bar, "GRC履歴を表示", self.show_keyword_archive)
         ttk.Label(pane, text="調査した候補は確認画面から選んで登録できます。").pack(anchor="w", pady=(8, 0))
         self.keywords = self.tree(pane, ("enabled", "site", "query", "url", "group"),
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
@@ -229,6 +265,7 @@ class Desktop:
                                      + "   SMTP " + connected("smtp")
                                      + "   定期実行 " + ("有効" if self.store.setting("schedule_enabled") == "1" else "停止"))
         self.reload_history()
+        self.rank_view.refresh()
 
     def history_args(self):
         days = self.filter_days.get()
@@ -268,7 +305,7 @@ class Desktop:
         left, right, top, bottom = 56, width-18, 25, height-48
         for step in range(5):
             y = top + (bottom-top)*step/4
-            c.create_line(left, y, right, y, fill="#E4ECEF")
+            c.create_line(left, y, right, y, fill=GRID)
             val = maximum*step/4 if field == "position" else maximum*(4-step)/4
             c.create_text(left-8, y, text=f"{val:.1f}" if field == "position" else f"{val:.0f}", anchor="e", fill=TEXT)
         for index, (key, points) in enumerate(list(series.items())[:5]):
@@ -340,20 +377,37 @@ class Desktop:
         else:
             self.status.set(prompt)
 
-    def import_dat(self):
-        path = filedialog.askopenfilename(filetypes=[("GRC引越しDAT", "*.dat"), ("すべて", "*.*")])
-        if path:
-            self.work("GRC DATの構造と検査値を確認中…", lambda: grc.inspect(path), self.confirm_dat)
+    def show_keyword_archive(self):
+        selected = self.keywords.selection()
+        if len(selected) != 1:
+            raise ValueError("GRC順位履歴を表示する検索語を1件選択してください。")
+        query = self.keywords.item(selected[0], "values")[2]
+        self.rank_view.refresh(focus=True, search_query=query)
 
-    def confirm_dat(self, preview):
-        prompt = (f"SWLPACK v2 / GRC {preview.version}  検証済みファイル {preview.files}件\n"
-                  f"検索語付き候補 {len(preview.items)}件、検索語なし {preview.without_keyword}件。\n"
-                  "サイト・URL・検索語を停止状態で登録します。順位履歴は対応CSVで移行してください。\n"
-                  "同じサイト・URL・語句の組合せは重複登録しません。")
-        if preview.items and messagebox.askyesno("GRC DAT 取込プレビュー", prompt, parent=self.root):
-            added = self.store.add_keywords(preview.items, enabled=False)
-            self.store.log("GRC DAT", f"追加{added}・重複{len(preview.items)-added}・SHA256 {preview.digest}")
-            self.completed(f"GRC検索語を{added}件追加しました。")
+    def import_dat(self):
+        paths = filedialog.askopenfilenames(
+            parent=self.root, filetypes=[("GRC引越し・バックアップDAT", "*.dat"), ("すべて", "*.*")])
+        if paths:
+            if len(paths) > 5:
+                raise ValueError("1回に選択できるDATは5ファイルまでです。")
+            self.work("DATの構造・検査値・順位履歴を確認中…", lambda: grc.inspect_many(paths), self.confirm_dat)
+
+    def confirm_dat(self, previews):
+        lines = []
+        for preview in previews:
+            samples = [point[0] for series in preview.series for point in (series.points[0], series.points[-1])]
+            dates = f" / {date_at(min(samples))} 〜 {date_at(max(samples))}" if samples else ""
+            lines.append(f"{preview.file_name}　順位 {preview.point_count:,}件{dates}\n"
+                         f"  通常順位 {len(preview.series)}項目 / 特殊・検索語なし等 {preview.skipped_types + preview.unknown_items}項目")
+        lines.append("通常順位の履歴を登録します。特殊項目のデータは対象外です。重複履歴は追加されません。")
+        lines.append("新しい検索語は停止状態で登録します。")
+        if messagebox.askyesno("GRC DAT 取込プレビュー", "\n".join(lines), parent=self.root):
+            def done(result):
+                keywords, points, duplicates = result
+                self.completed(f"検索語 {keywords:,}件 / 順位履歴 {points:,}件を追加 / 同一主データ {duplicates}件")
+                self.rank_view.refresh(focus=True)
+            self.work("順位履歴を検証済みの状態で保存中…",
+                      lambda: import_archives(self.store, previews), done)
         else:
             self.status.set("DATを確認しました。取込は確定されていません。")
 
@@ -489,7 +543,7 @@ class Desktop:
 
     def schedule(self, enable):
         self.save_settings()
-        windows_schedule(enable)
+        windows_schedule(enable, self.store.root)
         self.store.save({"schedule_enabled": "1" if enable else "0"})
         self.completed("Windows定期実行を有効化しました。" if enable else "Windows定期実行を停止しました。")
 
@@ -519,13 +573,22 @@ def main():
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--scheduled", action="store_true")
     parser.add_argument("--inspect-dat")
+    parser.add_argument("--data-dir", type=Path)
+    parser.add_argument("--import-grc", nargs="+", metavar="DAT")
     args = parser.parse_args()
     if args.inspect_dat:
         report = grc.inspect(args.inspect_dat)
         print(json.dumps({"version": report.version, "files": report.files, "folders": report.folders,
-                          "keywords": len(report.items), "blank": report.without_keyword, "sha256": report.digest}))
+                          "keywords": len(report.items), "blank": report.without_keyword, "sha256": report.digest,
+                          "main_sha256": report.main_digest, "rank_records": report.point_count,
+                          "rank_series": len(report.series), "skipped": report.skipped_types,
+                          "unknown": report.unknown_items}))
         return
-    store = Store()
+    store = Store(args.data_dir) if args.data_dir else Store()
+    if args.import_grc:
+        report = import_archives(store, grc.inspect_many(args.import_grc))
+        print(json.dumps(dict(zip(("keywords_added", "ranks_added", "identical_archives"), report))))
+        return
     if args.scheduled:
         try:
             scheduled_cycle(store)

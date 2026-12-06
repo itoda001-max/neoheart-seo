@@ -83,6 +83,8 @@ class Store:
                     id TEXT PRIMARY KEY, state TEXT NOT NULL, time TEXT NOT NULL, detail TEXT NOT NULL
                 );
             """)
+            from grc_store import initialize
+            initialize(db)
 
     @contextmanager
     def connect(self):
@@ -200,6 +202,9 @@ class Store:
                 raise ValueError("NeoHeart SEOのバックアップではありません。")
             with self.connect() as dest:
                 db.backup(dest)
+            from grc_store import initialize
+            with self.connect() as db:
+                initialize(db)
             self.save({"schedule_enabled": "0", "mail_enabled": "0"})
         finally:
             db.close()

@@ -1,12 +1,9 @@
 """Read-only migration for the observed GRC SWLPACK v2 / CArray v9 variant."""
 from dataclasses import dataclass
-from datetime import datetime, timezone
 from hashlib import sha256
 from pathlib import Path
-import re
-import struct
 
-from core import site_url
+from grc_history import decode_catalog
 
 MAX_BYTES = 128 * 1024 * 1024
 
@@ -60,55 +57,23 @@ class Preview:
     folders: int
     items: tuple
     without_keyword: int
+    file_name: str
+    main_digest: str
+    series: tuple
+    skipped_types: int
+    unknown_items: int
+    point_count: int
 
 
-def item_text(data, offset):
-    length = data[offset]
-    end = offset + 1 + length
-    text = data[offset + 1:end].decode("cp932")
-    if end > len(data) or any(ord(ch) < 32 for ch in text):
-        raise ValueError("不正な項目文字列")
-    return text, end
-
-
-def decode_items(data):
+def decode_payload(data):
     if not data.startswith(b"SWLSTRM\x09CArray\x00") or len(data) < 50:
         raise ValueError("対応するGRC主データ形式ではありません。")
     key = data[15:19]
     total = sum(key) & 255
-    payload = data[19:].translate(decoder(*(((byte ^ total) + total) & 255 for byte in key)))
-    if not payload.startswith(b"\x17\x03GRC"):
-        raise ValueError("GRC主データの形式を確認できません。")
-    rows = {}
-    for match in re.finditer(rb"\x3f(.{4})", payload, re.S):
-        item_id = int.from_bytes(match[1], "little")
-        if not 1 <= item_id <= 10_000_000:
-            continue
-        offset = match.end()
-        try:
-            site, offset = item_text(payload, offset)
-            if not site or payload[offset+1:offset+8] not in (b"http://", b"https:/"):
-                continue
-            url, offset = item_text(payload, offset)
-            site_url(url)
-            query, offset = item_text(payload, offset)
-            created, modified = struct.unpack_from("<II", payload, offset)
-            if not all(946684800 <= x < 4102444800 for x in (created, modified)):
-                continue
-            if modified < created:
-                continue
-        except (ValueError, IndexError, struct.error):
-            continue
-        row = (site, url, query, "")
-        if item_id in rows and rows[item_id] != row:
-            raise ValueError("同じGRC項目IDに異なる内容があり、自動取込を停止しました。")
-        rows[item_id] = row
-    if not rows:
-        raise ValueError("対応するGRC登録項目を確認できませんでした。")
-    return tuple(row for row in rows.values() if row[2]), sum(not r[2] for r in rows.values())
+    return data[19:].translate(decoder(*(((byte ^ total) + total) & 255 for byte in key)))
 
 
-def inspect(path):
+def inspect(path, decoded_cache=None):
     with Path(path).open("rb") as file:
         raw = file.read(MAX_BYTES + 1)
     if len(raw) > MAX_BYTES or not raw.startswith(b"SWLPACK"):
@@ -152,6 +117,18 @@ def inspect(path):
     reader.expect(b"PCKFZ")
     if main is None or consumed != total or reader.offset != len(reader.data):
         raise ValueError("DAT全体の件数・容量を確認できません。")
-    items, blank = decode_items(main)
-    return Preview(sha256(raw).hexdigest(), header[2], files, folders, items, blank)
+    main_digest = sha256(main).hexdigest()
+    decoded = decoded_cache.get(main_digest) if decoded_cache is not None else None
+    if decoded is None:
+        decoded = decode_catalog(decode_payload(main))
+        if decoded_cache is not None:
+            decoded_cache[main_digest] = decoded
+    items, blank, series, skipped, unknown, points = decoded
+    return Preview(sha256(raw).hexdigest(), header[2], files, folders, items, blank,
+                   Path(path).name, main_digest, series, skipped, unknown, points)
+
+
+def inspect_many(paths):
+    decoded_cache = {}
+    return tuple(inspect(path, decoded_cache) for path in paths)
 
