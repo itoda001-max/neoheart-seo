@@ -55,8 +55,12 @@ def import_snapshot(store, incoming, expected_property):
     if generation.tzinfo is None:
         raise ValueError("VPS同期データの生成時刻を確認できません。")
     rows = [clean_row(row) for row in snapshot["rows"]]
-    if any(row["engine"] != "Google" or row["kind"] not in KINDS or row["url"] or row["region"] for row in rows):
-        raise ValueError("VPS同期データに対象外の行が含まれています。")
+    for row in rows:
+        google = row["engine"] == "Google" and row["kind"] in KINDS and not row["region"]
+        serp = (row["engine"] in ("Bing", "Yahoo! JAPAN") and row["kind"] == "定点"
+                and row["region"] == "日本" and row["status"] in ("取得", "10位以内に未掲載", "取得範囲不足", "取得失敗"))
+        if row["url"] or not (google or serp):
+            raise ValueError("VPS同期データに対象外の行が含まれています。")
     count = store.add_rows(rows, refresh=True, snapshot_time=generation)
     if count is None:
         return "VPS同期済み。最新データを表示しています。"

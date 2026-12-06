@@ -10,6 +10,7 @@ import tempfile
 from zoneinfo import ZoneInfo
 
 from core import Store, clean_row, export_csv, keyword, now
+import serp
 from jobs import finish, reserve
 from providers import Google, google_authorize
 
@@ -104,6 +105,9 @@ def publish_snapshot(store, site, output):
     current = now()
     rows = [dict(row) for row in store.history(engine="Google", days=90) if row["kind"] == "平均"]
     rows.extend(today_rows(site, current))
+    for engine in serp.ENGINES.values():
+        rows.extend(dict(row) for row in store.history(engine=engine, days=90)
+                    if row["kind"] == serp.KIND and row["region"] == serp.REGION)
     snapshot = dict(schema=1, property=site["property"], generated_at=current.isoformat(), rows=rows)
     output = Path(output)
     temporary = None
@@ -152,6 +156,49 @@ def collect_site(root, site, manual_days=None):
         raise
 
 
+def collect_serp(root, site, max_requests, keyfile):
+    queries = list(site_queries(site).values())
+    if keyfile is None:
+        print(f"{len(queries):,}語 × {len(serp.ENGINES)}検索エンジン = {len(queries)*len(serp.ENGINES):,}照会（試算）")
+        return 0
+    if max_requests is None or max_requests < 1:
+        raise ValueError("実測には --max-requests の指定が必要です。")
+    if os.name == "posix" and keyfile.stat().st_mode & 0o077:
+        raise ValueError("API鍵ファイルの権限を0600にしてください。")
+    key = keyfile.read_text(encoding="utf-8").strip()
+    if not key or "\n" in key or "\r" in key:
+        raise ValueError("API鍵ファイルを確認してください。")
+    store = site_store(root, site)
+    day = now().date().isoformat()
+    with store.connect() as db:
+        existing = {(row[0], keyword(row[1])) for row in db.execute(
+            """SELECT engine,query FROM metrics WHERE day=? AND kind='定点' AND region='日本'
+               AND status IN ('取得','10位以内に未掲載')""", (day,))}
+    attempts = failures = 0
+    for query in queries:
+        for engine, label in serp.ENGINES.items():
+            if (label, keyword(query)) in existing:
+                continue
+            if attempts >= max_requests:
+                print(f"{attempts:,}件を照会（失敗 {failures:,}件）。")
+                return int(bool(failures))
+            attempts += 1
+            try:
+                result = serp.search(engine, query, site["property"], key)
+            except (ValueError, KeyError, TypeError) as exc:
+                failures += 1
+                result = clean_row(dict(day=day, query=query, kind=serp.KIND, engine=label,
+                    device=serp.DEVICE, region=serp.REGION, status="取得失敗"))
+                store.add_rows([result], refresh=True)
+                if any(f"HTTP {code}" in str(exc) for code in (401, 402, 403, 429)):
+                    print("提供元が認証・残高・利用枠のエラーを返したため中断しました。", file=sys.stderr)
+                    return 1
+                continue
+            store.add_rows([result], refresh=True)
+    print(f"{attempts:,}件を照会（失敗 {failures:,}件）。")
+    return int(bool(failures))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", action="version", version=VERSION)
@@ -166,6 +213,10 @@ def main():
     run.add_argument("--days", type=int, choices=range(1, 91), metavar="1..90")
     preview = commands.add_parser("today", help="当日の速報を確認する（履歴DBへ保存しない）")
     preview.add_argument("site")
+    ranks = commands.add_parser("serp", help="日本の自然検索順位を計測する。鍵指定なしでは試算のみ")
+    ranks.add_argument("site")
+    ranks.add_argument("--key-file", type=Path)
+    ranks.add_argument("--max-requests", type=int)
     snapshot = commands.add_parser("snapshot")
     snapshot.add_argument("site")
     snapshot.add_argument("output", type=Path)
@@ -185,6 +236,10 @@ def main():
             parser.error("指定されたサイトIDがありません。")
         preview_today(sites[args.site])
         return 0
+    if args.command == "serp":
+        if args.site not in sites:
+            parser.error("指定されたサイトIDがありません。")
+        return collect_serp(args.data_dir, sites[args.site], args.max_requests, args.key_file)
     if args.command == "snapshot":
         if args.site not in sites:
             parser.error("指定されたサイトIDがありません。")

@@ -23,6 +23,12 @@ VPSのデータベースは /var/lib/neoheart-seo/サイトID/seo.sqlite3 です
 
 VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json today neoheart を実行します。Search Consoleの時間別データから、日本時間の午前0時以降を当日分として速報表示します。表示回数で重み付けし、端末をまたいだキーワード別平均順位を計算します。速報の行は確定履歴に保存しません。Googleから当日分が返らなければ、未取得を表示します。
 
+## Yahoo! JAPAN・Bingの定点順位
+
+serp neoheart で照会数だけを確認できます。実測にはApinoaの契約とAPI鍵を用意し、serp neoheart --key-file /etc/neoheart-seo/credentials/apinoa.key --max-requests 1032 を実行します。鍵ファイルは所有者だけに読み取りを許可します。初回は少数語分の上限を指定して応答を確認してください。定期収集は実測と利用枠を確認してから設定します。コードは定期課金を自動で開始しません。
+
+検索結果は日本の自然検索、上位10件を対象にし、計測した順位・10位以内の未掲載・取得範囲不足・取得失敗を区別します。snapshot で既存のGoogle実績と合わせ、Windows版 v0.4.5 以降への起動時同期データとして配信できます。
+
 ## Windows版への自動同期
 
 VPSの検索実績収集後に snapshot SITE OUTPUT を専用サービスユーザーで実行します。確定実績90日分と当日の速報を単一のJSONに書き、完了時に置き換えます。共有出力ディレクトリには収集ユーザーだけが書き込み、読み取り専用SSHユーザーは指定のスナップショットだけを強制コマンドで返します。SSHの許可範囲は管理PCの接続元IPに限定します。
