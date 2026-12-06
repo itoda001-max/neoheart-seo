@@ -43,6 +43,8 @@ class Dashboard:
         controls.pack(fill="x", pady=(4, 0))
         for engine, color in reversed(list(zip(ENGINE_NAMES, COLORS))):
             ttk.Label(controls, text="● " + engine, foreground=color, background=SURFACE).pack(side="right", padx=(9, 0))
+        ttk.Button(controls, text="Googleの取得実績を見る", command=desktop.open_google_results).pack(
+            side="right", padx=(10, 0))
         self.period = ttk.Label(controls, style="CardMuted.TLabel")
         self.period.pack(side="left")
         self.canvas = tk.Canvas(chart_card, height=184, bg=SURFACE, highlightthickness=0)

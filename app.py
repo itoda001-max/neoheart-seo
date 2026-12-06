@@ -133,6 +133,9 @@ class Desktop:
         self.show_page(self.dashboard.pane)
 
     def fetch(self):
+        if (self.store.root / "vps-sync.json").is_file():
+            self.startup_data(manual=True)
+            return
         rows = self.store.keywords()
         if not any(row["enabled"] for row in rows):
             if rows:
@@ -240,7 +243,7 @@ class Desktop:
 
         self.work("ソフト本体の更新を確認中…", check, checked)
 
-    def startup_data(self):
+    def startup_data(self, manual=False):
         config = self.store.root / "vps-sync.json"
         if not config.is_file():
             self.startup_fetch()
@@ -250,7 +253,20 @@ class Desktop:
                 return synchronize(self.store, config)
             except (OSError, ValueError, KeyError, TypeError) as exc:
                 return "VPSと同期できませんでした。 " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
-        self.work("VPSから最新順位を同期中…", sync, self.completed)
+        def done(detail):
+            self.completed(detail)
+            if manual and detail.startswith("VPS同期済み"):
+                self.open_google_results()
+
+        self.work("VPSから最新順位を同期中…", sync, done)
+
+    def open_google_results(self):
+        self.filter_query.set("")
+        self.filter_engine.set("Google")
+        self.filter_device.set("")
+        self.filter_url.set("")
+        self.reload_history()
+        self.show_page(self.history_pane)
 
     def startup_fetch(self):
         if self.store.setting("startup_fetch", "0") != "1":
@@ -319,7 +335,7 @@ class Desktop:
         return tree
 
     def history_tab(self):
-        pane = self.page("順位と検索実績")
+        pane = self.history_pane = self.page("順位と検索実績")
         buttons = ttk.Frame(pane)
         buttons.pack(fill="x")
         self.button(buttons, "実績を取得", self.fetch, True)
@@ -468,7 +484,12 @@ class Desktop:
         self.rows = self.store.history(**self.history_args(), limit=2500)
         self.history.delete(*self.history.get_children())
         for row in self.rows:
-            self.history.insert("", "end", values=[row[k] if row[k] is not None else "—" for k in FIELDS])
+            display = dict(row)
+            for key in ("position", "impressions", "clicks"):
+                value = display[key]
+                if value is not None:
+                    display[key] = (f"{value:.2f}".rstrip("0").rstrip(".") if key == "position" else f"{value:,.0f}")
+            self.history.insert("", "end", values=[display[k] if display[k] is not None else "—" for k in FIELDS])
         self.filters[2]["values"] = ["", "DESKTOP", "MOBILE", "TABLET", "PC", "モバイル", "全端末", "不明"]
         self.draw()
 
