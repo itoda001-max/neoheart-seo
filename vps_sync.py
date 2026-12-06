@@ -13,6 +13,26 @@ KINDS = ("平均", "平均速報（日本時間）")
 
 
 def synchronize(store, config_path):
+    settings, payload = request_vps(config_path)
+    return import_snapshot(store, payload, settings["property"])
+
+
+def read_bing_priority(config_path):
+    result = json.loads(request_vps(config_path, "bing-priority-read")[1])
+    words, candidates = result.get("keywords"), result.get("candidates")
+    if (not isinstance(words, list) or len(words) != 30 or not isinstance(candidates, list)
+            or not all(isinstance(term, str) and term in candidates for term in words)
+            or not isinstance(result.get("revision"), str)):
+        raise ValueError("VPSでBing週次の優先キーワード設定を利用できません。")
+    return result
+
+
+def write_bing_priority(config_path, revision, keywords):
+    payload = json.dumps(dict(revision=revision, keywords=keywords), ensure_ascii=False).encode("utf-8")
+    return json.loads(request_vps(config_path, "bing-priority-write", payload)[1])
+
+
+def request_vps(config_path, operation=None, payload=None):
     config_path = Path(config_path).resolve()
     settings = json.loads(config_path.read_text(encoding="utf-8-sig"))
     host = settings["host"]
@@ -32,8 +52,10 @@ def synchronize(store, config_path):
         "GlobalKnownHostsFile=NUL", "-o", "ConnectTimeout=8", "-p", str(port), "-i", str(key),
         f"{user}@{host}",
     ]
+    if operation:
+        command.append(operation)
     try:
-        result = subprocess.run(command, capture_output=True, timeout=25,
+        result = subprocess.run(command, input=payload, capture_output=True, timeout=25,
                                 creationflags=subprocess.CREATE_NO_WINDOW, check=False)
     except (OSError, subprocess.TimeoutExpired) as exc:
         raise ValueError("VPSに接続できません。Windows OpenSSHと接続設定を確認してください。") from exc
@@ -41,7 +63,7 @@ def synchronize(store, config_path):
         raise ValueError("VPS同期に失敗しました。SSH接続・公開鍵・接続許可を確認してください。")
     if len(result.stdout) > MAX_SNAPSHOT:
         raise ValueError("VPS同期データが上限を超えています。")
-    return import_snapshot(store, result.stdout, settings["property"])
+    return settings, result.stdout
 
 
 def import_snapshot(store, incoming, expected_property):

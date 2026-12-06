@@ -11,7 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import grc
 import updater
-from vps_sync import synchronize
+from vps_sync import read_bing_priority, synchronize, write_bing_priority
 from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
@@ -385,9 +385,80 @@ class Desktop:
         grc_bar = ttk.Frame(pane)
         grc_bar.pack(fill="x", pady=(6, 0))
         self.button(grc_bar, "GRC取込キーワードをすべて有効化", self.enable_grc_keywords)
+        self.button(grc_bar, "Bing週次の優先30語", self.open_bing_priority)
         ttk.Label(pane, text="調査した候補は確認画面から選んで登録できます。").pack(anchor="w", pady=(8, 0))
         self.keywords = self.tree(pane, ("enabled", "site", "query", "url", "group"),
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
+
+    def open_bing_priority(self):
+        config = self.store.root / "vps-sync.json"
+        if not config.is_file():
+            raise ValueError("Bingの週次計測を利用するにはVPS同期設定が必要です。")
+        self.work("VPSの週次キーワードを確認中…", lambda: read_bing_priority(config),
+                  lambda result: self.edit_bing_priority(config, result))
+
+    def edit_bing_priority(self, config, result):
+        window = tk.Toplevel(self.root)
+        window.title("Bing週次の優先30語")
+        window.transient(self.root)
+        window.geometry("590x510")
+        pane = ttk.Frame(window, padding=16)
+        pane.pack(fill="both", expand=True)
+        ttk.Label(pane, text="週1回・30語まで。入れ替えの保存ではクレジットを消費しません。").pack(anchor="w")
+        selected = list(result["keywords"])
+        candidates = result["candidates"]
+        listing = self.tree(pane, ("number", "query"), ("No.", "週次計測キーワード"), (55, 460), height=13)
+        replacement = tk.StringVar(window)
+        choices = ttk.Combobox(pane, textvariable=replacement, values=candidates)
+        choices.pack(fill="x", pady=(10, 4))
+        feedback = tk.StringVar(window, "一覧から1語を選び、登録語を入力するか候補から選んでください。")
+        ttk.Label(pane, textvariable=feedback).pack(anchor="w")
+        actions = ttk.Frame(pane)
+        actions.pack(fill="x", pady=(8, 0))
+
+        def redraw(index=0):
+            listing.delete(*listing.get_children())
+            for slot, query in enumerate(selected):
+                listing.insert("", "end", iid=str(slot), values=(slot + 1, query))
+            listing.selection_set(str(index))
+            listing.see(str(index))
+
+        def filter_candidates(_event):
+            fragment = replacement.get().strip().casefold()
+            choices.configure(values=[query for query in candidates if fragment in query.casefold()])
+
+        def replace():
+            query = replacement.get().strip()
+            slots = listing.selection()
+            if len(slots) != 1 or query not in candidates or query in selected:
+                feedback.set("入れ替える1語と、一覧に含まれていない登録語を選んでください。")
+                return
+            index = int(slots[0])
+            selected[index] = query
+            redraw(index)
+            replacement.set("")
+            choices.configure(values=candidates)
+            feedback.set("変更をVPSに反映するには保存してください。")
+
+        def save():
+            if selected == result["keywords"]:
+                feedback.set("変更はありません。")
+                return
+            values = list(selected)
+            self.work("Bing週次キーワードを保存中…",
+                      lambda: write_bing_priority(config, result["revision"], values), saved)
+
+        def saved(response):
+            if response.get("error"):
+                feedback.set("保存できません。画面を開き直して最新の設定を読み込んでください。")
+                return
+            window.destroy()
+            self.status.set("Bingの週次計測キーワード30語をVPSに保存しました。")
+
+        choices.bind("<KeyRelease>", filter_candidates)
+        self.button(actions, "選択した語を入れ替え", replace)
+        self.button(actions, "VPSに保存", save, True)
+        redraw()
 
     def setup_tab(self):
         pane = self.settings_pane = self.page("設定・接続")
