@@ -1,0 +1,20 @@
+$ErrorActionPreference = 'Stop'
+Set-Location -LiteralPath $PSScriptRoot
+$version = (Get-Content -Raw -LiteralPath version.json | ConvertFrom-Json).version
+$commit = git rev-parse --verify HEAD
+if ($LASTEXITCODE -ne 0) { throw 'Build requires a committed Git revision.' }
+if (git status --porcelain) { throw 'Commit source changes before building a versioned package.' }
+python -m PyInstaller --noconfirm --onefile --windowed --name NeoHeartSEO --add-data 'version.json:.' app.py
+if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed.' }
+$stage = Join-Path $PSScriptRoot "dist\NeoHeartSEO-$version"
+New-Item -ItemType Directory -Path $stage -Force | Out-Null
+Copy-Item -LiteralPath 'dist\NeoHeartSEO.exe','README.md','Install.ps1','CHANGELOG.md' -Destination $stage -Force
+$exe = Join-Path $stage 'NeoHeartSEO.exe'
+$hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash
+$manifest = [ordered]@{ version = $version; git_commit = $commit; executable_sha256 = $hash }
+$manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'release.json') -Encoding utf8
+$zip = "$stage-win-x64.zip"
+Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
+(Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash | Set-Content -LiteralPath "$zip.sha256"
+Write-Output $zip
+

@@ -1,0 +1,180 @@
+"""Local collection, reports and job orchestration. UI-independent."""
+from datetime import date, timedelta
+from email.message import EmailMessage
+from html import escape
+from pathlib import Path
+import smtplib
+import ssl
+import subprocess
+import sys
+
+from core import now
+from providers import Bing, Google, secret_read
+
+TASK_KEY = "NeoHeart SEO - Windows"
+
+
+def windows_schedule(enable):
+    if not getattr(sys, "frozen", False):
+        raise ValueError("予約登録には配布版の実行ファイルを使用してください。")
+    if enable:
+        command = ["/Create", "/F", "/TN", TASK_KEY, "/SC", "MINUTE", "/MO", "30",
+                   "/TR", '"' + sys.executable + '" --scheduled', "/IT"]
+    else:
+        command = ["/Delete", "/TN", TASK_KEY, "/F"]
+    result = subprocess.run(["schtasks.exe", *command], capture_output=True, timeout=20,
+                            creationflags=subprocess.CREATE_NO_WINDOW)
+    if result.returncode and enable:
+        raise ValueError("Windowsの予約タスクを登録できません。実行ユーザーの権限を確認してください。")
+
+
+def adapters(store):
+    properties = [("google", "google_property", Google), ("bing", "bing_property", Bing)]
+    for name, setting, provider in properties:
+        credentials = secret_read(store, name)
+        property_name = store.setting(setting)
+        if credentials and property_name:
+            yield provider(credentials, property_name)
+
+
+def collect(store, days=35, planned=None):
+    queries = [r["query"] for r in store.keywords() if r["enabled"]]
+    if not queries:
+        raise ValueError("有効なキーワードを登録してください。")
+    sources = list(adapters(store))
+    if not sources:
+        raise ValueError("設定でGoogleまたはBingを接続してください。")
+    end = now().date()
+    messages = []
+    for provider in sources:
+        job = "%s:%s" % (planned, provider.name) if planned else None
+        if job and not reserve(store, job, retry=True):
+            continue
+        try:
+            rows = provider.collect(queries, end-timedelta(days=days-1), end)
+            count = store.add_rows(rows, refresh=True)
+            message = "%s %s" % (provider.name, ("%s行" % count) if count else "取得対象データなし")
+            if job:
+                finish(store, job, "done", message)
+            store.log("計測", message)
+        except Exception as exc:
+            message = provider.name + " 取得失敗 " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+            if job:
+                finish(store, job, "failed", message)
+            store.log("取得失敗", message)
+        messages.append(message)
+    return "\n".join(messages) or "本日の予定は処理済みです。"
+
+
+def reserve(store, key, retry):
+    with store.connect() as db:
+        db.execute("BEGIN IMMEDIATE")
+        old = db.execute("SELECT state,time FROM jobs WHERE id=?", (key,)).fetchone()
+        if old:
+            from datetime import datetime
+            if old["state"] == "done" or not retry:
+                return False
+            if old["state"] == "running" and now()-datetime.fromisoformat(old["time"]) < timedelta(minutes=30):
+                return False
+        db.execute("INSERT OR REPLACE INTO jobs VALUES (?,?,?,?)", (key, "running", now().isoformat(), ""))
+        return True
+
+
+def finish(store, key, state, message):
+    with store.connect() as db:
+        db.execute("UPDATE jobs SET state=?, time=?, detail=? WHERE id=?",
+                   (state, now().isoformat(), message, key))
+
+
+def period(store, day, cycle):
+    if cycle == "monthly":
+        end = day.replace(day=1)-timedelta(days=1)
+        start = end.replace(day=1)
+        prior_end = start-timedelta(days=1)
+        prior_start = prior_end.replace(day=1)
+    else:
+        anchor = day-timedelta(days=day.weekday())
+        end, start = anchor-timedelta(days=1), anchor-timedelta(days=7)
+        prior_end, prior_start = start-timedelta(days=1), start-timedelta(days=7)
+    rows = [r for r in store.history(days=75) if r["kind"] == "平均"]
+    summary = []
+    for engine in ("Google", "Bing"):
+        def totals(begin, finish):
+            values = [r for r in rows if r["engine"] == engine and begin.isoformat() <= r["day"] <= finish.isoformat()]
+            impressions = sum(r["impressions"] or 0 for r in values)
+            clicks = sum(r["clicks"] or 0 for r in values)
+            ranked = [r for r in values if r["position"] is not None and r["impressions"]]
+            weight = sum(r["impressions"] for r in ranked)
+            rank = sum(r["position"] * r["impressions"] for r in ranked) / weight if weight else None
+            return impressions, clicks, rank, len(values)
+        latest, prior = totals(start, end), totals(prior_start, prior_end)
+        if not latest[3]:
+            summary.append(f"{engine}　データなし")
+        else:
+            rank = f"{latest[2]:.1f}" if latest[2] is not None else "—"
+            delta = f"、前期間比 {latest[1]-prior[1]:+.0f}クリック" if prior[3] else ""
+            summary.append(f"{engine}　表示 {latest[0]:,.0f}、クリック {latest[1]:,.0f}、平均掲載順位 {rank}{delta}")
+    report = "NeoHeart SEO 検索レポート\n" + f"{start} 〜 {end}\n\n" + "\n".join(summary)
+    return f"{cycle}:{start}", report
+
+
+def send_report(store, scheduled=False):
+    config = secret_read(store, "smtp")
+    if not config:
+        raise ValueError("SMTP設定と配信先が必要です。")
+    cycle = store.setting("mail_cycle", "weekly")
+    key, report = period(store, now().date(), cycle)
+    if scheduled:
+        key += ":" + config["to"].lower()
+        if not reserve(store, key, retry=False):
+            return "処理済み、または配信結果の確認が必要です。"
+    message = EmailMessage()
+    message["To"], message["From"] = config["to"], config["from"]
+    message["Subject"] = "NeoHeart SEO レポート" if scheduled else "NeoHeart SEO 試験配信"
+    message.set_content(report)
+    message.add_alternative("<html><body><pre>" + escape(report) + "</pre></body></html>", subtype="html")
+    try:
+        port = int(config["port"])
+        context = ssl.create_default_context()
+        connection = (smtplib.SMTP_SSL(config["host"], port, context=context, timeout=25) if port == 465
+                      else smtplib.SMTP(config["host"], port, timeout=25))
+        with connection as client:
+            if port != 465:
+                client.starttls(context=context)
+            if config.get("user"):
+                client.login(config["user"], config["password"])
+            refused = client.send_message(message)
+            if refused:
+                raise ValueError("SMTPサーバーが一部の宛先を受け付けませんでした。")
+    except Exception as exc:
+        if scheduled:
+            finish(store, key, "review", "送信結果を確認してください。")
+        store.log("配信失敗", type(exc).__name__)
+        raise ValueError("SMTP送信を完了できませんでした。配信履歴とメール設定を確認してください。") from None
+    if scheduled:
+        finish(store, key, "done", "SMTP受付済み")
+    store.log("配信", "SMTP受付済み")
+    return "SMTPサーバーがメールを受け付けました。"
+
+
+def scheduled_cycle(store):
+    if store.setting("schedule_enabled") != "1":
+        return
+    current = now()
+    if current.strftime("%H:%M") < store.setting("schedule_time", "09:00"):
+        return
+    planned = current.date().isoformat()
+    collect(store, planned=planned)
+    backup_dir = store.root / "backups"
+    backup_dir.mkdir(exist_ok=True)
+    backup_file = backup_dir / (planned + ".sqlite3")
+    if not backup_file.exists():
+        store.backup(backup_file)
+        for old in sorted(backup_dir.glob("????-??-??.sqlite3"), reverse=True)[30:]:
+            old.unlink()
+    if store.setting("mail_enabled") == "1":
+        cycle = store.setting("mail_cycle", "weekly")
+        due = current.weekday() >= 2 if cycle == "weekly" else current.day >= 4
+        if due:
+            send_report(store, scheduled=True)
+
