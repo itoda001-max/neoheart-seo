@@ -139,6 +139,11 @@ class Store:
             db.executemany("UPDATE keywords SET enabled=1-enabled WHERE rowid=?", ((rid,) for rid in rowids))
             self.check_enabled_limit(db)
 
+    def enable_keywords(self, rowids):
+        with self.connect() as db:
+            db.executemany("UPDATE keywords SET enabled=1 WHERE rowid=?", ((rid,) for rid in rowids))
+            self.check_enabled_limit(db)
+
     def edit_keyword(self, rowid, site, url, query, group):
         if not keyword(query) or len(query) > 500:
             raise ValueError("検索語を確認してください。")

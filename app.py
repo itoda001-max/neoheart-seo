@@ -11,14 +11,15 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import grc
 import updater
-from core import FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
+from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
 from dashboard import Dashboard
 from jobs import collect, period, scheduled_cycle, send_report, windows_schedule
 from providers import google_authorize, secret_read, secret_save, suggestions
 
-VERSION = json.loads((Path(__file__).parent / "version.json").read_text(encoding="utf-8"))["version"]
+RELEASE = json.loads((Path(__file__).parent / "version.json").read_text(encoding="utf-8"))
+VERSION = RELEASE["version"]
 NAVY, TEXT, TEAL, PAPER = "#142741", "#152238", "#087D82", "#F1F4F8"
 
 
@@ -131,21 +132,76 @@ class Desktop:
         self.show_page(self.dashboard.pane)
 
     def fetch(self):
+        rows = self.store.keywords()
+        if not any(row["enabled"] for row in rows):
+            if rows:
+                self.choose_fetch_keywords(rows)
+            else:
+                self.show_page(self.keyword_pane)
+                self.status.set("検索語を登録すると検索実績を取得できます。")
+            return
+        if not self.has_fetch_source():
+            self.show_page(self.settings_pane)
+            self.status.set("検索実績を取得するには Google OAuth または Bing API を接続してください。")
+            return
         self.work("公式APIから取得中…", lambda: collect(self.store, 90), self.completed)
 
+    def has_fetch_source(self):
+        return any((self.store.root / f"{name}.dpapi").is_file() and self.store.setting(name + "_property")
+                   for name in ("google", "bing"))
+
+    def choose_fetch_keywords(self, rows):
+        window = tk.Toplevel(self.root)
+        window.title("取得するキーワードを選択")
+        window.geometry("670x480")
+        window.transient(self.root)
+        window.grab_set()
+        pane = ttk.Frame(window, padding=14)
+        pane.pack(fill="both", expand=True)
+        ttk.Label(pane, text=f"取得したい検索語を選んでください。最大{ACTIVE_LIMIT}語まで有効にできます。").pack(anchor="w")
+        ttk.Label(pane, text="Ctrlキーで複数選択できます。GRCの順位履歴はそのまま残ります。").pack(anchor="w")
+        selected_url = self.url.get()
+        tree = self.tree(pane, ("query", "url"), ("検索語", "登録URL"), (235, 340))
+        for row in sorted(rows, key=lambda row: (row["url"] != selected_url, row["url"], row["query"])):
+            tree.insert("", "end", iid=str(row["rowid"]), values=(row["query"], row["url"]))
+        selection = self.dashboard.table.selection()
+        if selection:
+            query = self.dashboard.table.set(selection[0], "query")
+            chosen = next((str(row["rowid"]) for row in rows
+                           if row["url"] == selected_url and row["query"] == query), None)
+            if chosen:
+                tree.selection_set(chosen)
+                tree.see(chosen)
+        tree.focus_set()
+        bar = ttk.Frame(pane)
+        bar.pack(fill="x", pady=(8, 0))
+
+        def confirm():
+            ids = tree.selection()
+            if not ids:
+                messagebox.showinfo("今すぐ取得", "一覧から取得したい検索語を選んでください。", parent=window)
+                return
+            self.store.enable_keywords(map(int, ids))
+            window.destroy()
+            self.reload()
+            self.fetch()
+
+        self.button(bar, "有効にして取得", confirm, True)
+        self.button(bar, "キャンセル", window.destroy)
+
     def startup_update(self, manual=False):
-        folder = self.store.setting("update_folder")
+        url = self.store.setting("update_url", RELEASE["update_url"])
         executable = updater.executable_path()
-        if not folder or executable is None:
+        if not url or executable is None:
             if manual:
-                self.status.set("配布版の実行ファイルで更新フォルダーを設定してください。")
+                self.status.set("配布版の実行ファイルを使用し、更新URLを設定してください。")
             else:
                 self.startup_fetch()
             return
 
         def check():
             try:
-                return updater.stage_update(folder, VERSION, executable), None
+                return updater.stage_update(url, VERSION, executable), None
             except (OSError, ValueError) as exc:
                 return None, str(exc)
 
@@ -153,6 +209,8 @@ class Desktop:
             candidate, failure = result
             if failure:
                 self.status.set("本体を更新できませんでした。 " + failure)
+                if not manual:
+                    self.startup_fetch()
             elif candidate:
                 try:
                     updater.install_after_exit(candidate, executable, self.store.root)
@@ -163,23 +221,22 @@ class Desktop:
                 self.root.after_cancel(self.poll_id)
                 self.root.destroy()
             elif manual:
-                self.status.set("更新フォルダーに新しいバージョンはありません。")
+                self.status.set("更新URLに新しいバージョンはありません。")
             else:
                 self.status.set("ソフト本体は更新不要です。")
                 self.startup_fetch()
 
         self.work("ソフト本体の更新を確認中…", check, checked)
 
-    def choose_update_folder(self):
-        folder = filedialog.askdirectory(parent=self.root, title="管理者が用意した本体の更新フォルダーを選択")
-        if folder:
-            self.store.save({"update_folder": str(Path(folder).resolve())})
-            self.update_folder.set(folder)
-            self.status.set("更新フォルダーを保存しました。次回起動時から本体を確認します。")
+    def save_update_url(self):
+        url = updater.validate_feed(self.update_url.get().strip())
+        self.update_url.set(url)
+        self.store.save({"update_url": url})
+        self.status.set("更新URLを保存しました。起動時に新版を確認します。")
 
     def disable_updates(self):
-        self.store.save({"update_folder": ""})
-        self.update_folder.set("未設定")
+        self.store.save({"update_url": ""})
+        self.update_url.set("")
         self.status.set("本体の自動更新を停止しました。")
 
     def startup_fetch(self):
@@ -187,8 +244,7 @@ class Desktop:
             return
         if not any(row["enabled"] for row in self.store.keywords()):
             return
-        if not any((self.store.root / f"{name}.dpapi").is_file() and self.store.setting(name + "_property")
-                   for name in ("google", "bing")):
+        if not self.has_fetch_source():
             return
         self.work("起動時に検索実績を更新中…",
                   lambda: collect(self.store, 90),
@@ -289,7 +345,7 @@ class Desktop:
              (95, 175, 93, 65, 80, 220, 70, 60, 60, 60, 65))
 
     def keyword_tab(self):
-        pane = self.page("キーワード")
+        pane = self.keyword_pane = self.page("キーワード")
         bar = ttk.Frame(pane)
         bar.pack(fill="x")
         self.button(bar, "検索語を登録", self.add_terms, True)
@@ -302,7 +358,7 @@ class Desktop:
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
 
     def setup_tab(self):
-        pane = self.page("設定・接続")
+        pane = self.settings_pane = self.page("設定・接続")
         self.settings = {}
         grid = ttk.Frame(pane)
         grid.pack(fill="x")
@@ -329,12 +385,12 @@ class Desktop:
         self.connections.pack(anchor="w")
         ttk.Label(pane, text="データ保存先  " + str(self.store.root), wraplength=650).pack(anchor="w")
         ttk.Label(pane, text="ソフト本体の自動更新", style="Section.TLabel").pack(anchor="w", pady=(13, 2))
-        ttk.Label(pane, text="配布元の管理者だけが書き込めるフォルダーを選択します。").pack(anchor="w")
-        self.update_folder = tk.StringVar(value=self.store.setting("update_folder") or "未設定")
-        ttk.Label(pane, textvariable=self.update_folder, wraplength=650).pack(anchor="w", pady=(2, 4))
+        ttk.Label(pane, text="起動時に指定のHTTPS URLから新版を確認します。").pack(anchor="w")
+        self.update_url = tk.StringVar(value=self.store.setting("update_url", RELEASE["update_url"]))
+        ttk.Entry(pane, textvariable=self.update_url, width=65).pack(fill="x", pady=(2, 4))
         update_bar = ttk.Frame(pane)
         update_bar.pack(fill="x")
-        self.button(update_bar, "更新フォルダーを選択", self.choose_update_folder)
+        self.button(update_bar, "更新URLを保存", self.save_update_url)
         self.button(update_bar, "本体の更新を確認", lambda: self.startup_update(manual=True))
         self.button(update_bar, "本体の自動更新を停止", self.disable_updates)
         pane = self.page("スケジュール・メール")

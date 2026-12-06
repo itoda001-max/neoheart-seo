@@ -16,5 +16,14 @@ $manifest | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'release
 $zip = "$stage-win-x64.zip"
 Compress-Archive -Path (Join-Path $stage '*') -DestinationPath $zip -Force
 (Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash | Set-Content -LiteralPath "$zip.sha256"
+$feed = Join-Path $PSScriptRoot "dist\update-feed-$version\neoheart-seo\updates"
+$versionFolder = Join-Path $feed $version
+New-Item -ItemType Directory -Path $versionFolder -Force | Out-Null
+Copy-Item -LiteralPath $exe -Destination $versionFolder -Force
+Copy-Item -LiteralPath (Join-Path $stage 'release.json') -Destination $feed -Force
+$feedZip = Join-Path $PSScriptRoot "dist\NeoHeartSEO-$version-update-server.zip"
+$feedRoot = Split-Path -Parent (Split-Path -Parent $feed)
+Compress-Archive -Path (Join-Path $feedRoot 'neoheart-seo') -DestinationPath $feedZip -Force
 Write-Output $zip
+Write-Output $feedZip
 

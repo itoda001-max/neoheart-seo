@@ -1,16 +1,41 @@
-"""Install verified releases from a folder controlled by the operator."""
+"""Install verified releases from the HTTPS release feed."""
 import hashlib
 import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
+import time
 from base64 import b64encode
+from urllib.error import HTTPError
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 EXE_NAME = "NeoHeartSEO.exe"
+MANIFEST_LIMIT = 8192
+EXECUTABLE_LIMIT = 64 * 1024 * 1024
+
+
+def validate_feed(url):
+    parsed = urlsplit(url)
+    if (parsed.scheme != "https" or not parsed.hostname or parsed.username is not None
+            or parsed.password is not None or parsed.query or parsed.fragment
+            or not parsed.path.endswith("/release.json") or any(ch.isspace() for ch in url)):
+        raise ValueError("https:// で始まり /release.json で終わる更新URLを入力してください。")
+    _ = parsed.port
+    return url
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
+def fetch_release(url):
+    request = Request(url, headers={"User-Agent": "NeoHeartSEO-Updater", "Cache-Control": "no-cache"})
+    return build_opener(NoRedirect()).open(request, timeout=5)
 
 
 def version_tuple(value):
@@ -24,13 +49,18 @@ def file_hash(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def stage_update(folder, current, executable):
-    folder = Path(folder)
-    manifest_path = folder / "release.json"
-    if not manifest_path.is_file():
-        return None
-    with manifest_path.open(encoding="utf-8-sig") as stream:
-        release = json.loads(stream.read(8192))
+def stage_update(url, current, executable):
+    validate_feed(url)
+    try:
+        with fetch_release(url) as stream:
+            manifest = stream.read(MANIFEST_LIMIT + 1)
+    except HTTPError as exc:
+        if exc.code == 404:
+            return None
+        raise
+    if len(manifest) > MANIFEST_LIMIT:
+        raise ValueError("更新情報が大きすぎます。")
+    release = json.loads(manifest.decode("utf-8-sig"))
     if not isinstance(release, dict):
         raise ValueError("更新情報の形式が不正です。")
     version = release.get("version")
@@ -42,17 +72,28 @@ def stage_update(folder, current, executable):
             or not isinstance(commit, str) or not re.fullmatch("[0-9a-fA-F]{40,64}", commit)):
         raise ValueError("更新情報のハッシュまたはGitコミットが不正です。")
 
-    # The staged executable shares the installation volume for atomic replacement.
-    with tempfile.NamedTemporaryFile(prefix=".neoheart-update-", suffix=".tmp", dir=Path(executable).parent,
-                                     delete=False) as output:
-        staged = Path(output.name)
+    package_url = urljoin(url, f"{version}/{EXE_NAME}")
+    staged = None
     try:
-        shutil.copyfile(folder / EXE_NAME, staged)
-        if file_hash(staged) != checksum.lower():
+        deadline = time.monotonic() + 120
+        with fetch_release(package_url) as stream, tempfile.NamedTemporaryFile(
+            prefix=".neoheart-update-", suffix=".tmp", dir=Path(executable).parent, delete=False,
+        ) as output:
+            staged = Path(output.name)
+            received = 0
+            digest = hashlib.sha256()
+            while chunk := stream.read1(65536):
+                received += len(chunk)
+                if received > EXECUTABLE_LIMIT or time.monotonic() > deadline:
+                    raise ValueError("更新ファイルのサイズまたは取得時間が上限を超えました。")
+                digest.update(chunk)
+                output.write(chunk)
+        if digest.hexdigest() != checksum.lower():
             raise ValueError("更新ファイルを照合できません。次回起動時に再確認します。")
         return version, staged, checksum.lower()
     except Exception:
-        staged.unlink(missing_ok=True)
+        if staged is not None:
+            staged.unlink(missing_ok=True)
         raise
 
 
