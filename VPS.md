@@ -21,7 +21,7 @@ VPSのデータベースは /var/lib/neoheart-seo/サイトID/seo.sqlite3 です
 
 ## 当日の平均掲載順位を確認する
 
-VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json today neoheart を実行します。Search Consoleの日付は米国太平洋時間で、当日分は速報として表示します。表示回数で重み付けし、端末をまたいだキーワード別平均順位を計算します。速報の行は確定履歴に保存しません。Googleから当日分が返らなければ、未取得を表示します。
+VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json today neoheart を実行します。Search Consoleの時間別データから、日本時間の午前0時以降を当日分として速報表示します。表示回数で重み付けし、端末をまたいだキーワード別平均順位を計算します。速報の行は確定履歴に保存しません。Googleから当日分が返らなければ、未取得を表示します。
 
 ## Windowsで見る方法
 

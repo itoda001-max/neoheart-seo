@@ -73,24 +73,23 @@ def site_queries(site):
 
 
 def preview_today(site):
-    """Display the current PT date's search performance, including incomplete data."""
+    """Display the current Japanese date's search performance from hourly data."""
     queries = site_queries(site)
-    day = now().astimezone(ZoneInfo("America/Los_Angeles")).date()
+    current = now()
+    start = current.replace(hour=0, minute=0, second=0, microsecond=0)
     provider = Google(read_credentials(site["oauth"]), site["property"])
-    rows = provider.collect(list(queries.values()), day, day, fresh=True)
     totals = {}
-    for row in rows:
-        term = keyword(row["query"])
+    for term, row in provider.hourly(list(queries.values()), start, current):
         rank_total, impressions = totals.get(term, (0, 0))
         totals[term] = rank_total + row["position"] * row["impressions"], impressions + row["impressions"]
-    print(f"{site['id']} | {day}（米国太平洋時間） | 平均掲載順位・速報")
+    print(f"{site['id']} | {current.date()}（日本時間） | 平均掲載順位・速報")
     if not totals:
         print(f"当日分は未取得です（{len(queries):,}語を照会、結果0語）。")
         return
     print("検索語\t平均掲載順位\t表示回数")
     for term, (rank_total, impressions) in sorted(totals.items()):
         if impressions:
-            print(f"{queries[term]}\t{rank_total / impressions:.2f}\t{impressions:,}")
+            print(f"{queries[term]}\t{rank_total / impressions:.2f}\t{impressions:,.0f}")
 
 
 def collect_site(root, site, manual_days=None):

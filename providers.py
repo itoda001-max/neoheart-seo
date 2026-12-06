@@ -19,6 +19,7 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, quote, urlencode, urlsplit
 from urllib.request import Request, urlopen
 from urllib.robotparser import RobotFileParser
+from zoneinfo import ZoneInfo
 
 from core import clean_row, keyword, now
 
@@ -140,7 +141,23 @@ class Google:
     def __init__(self, creds, property_name):
         self.creds, self.property = creds, property_name
 
-    def collect(self, queries, start, end, *, fresh=False):
+    def collect(self, queries, start, end):
+        results = []
+        for (day, query, device), row in self.query_rows(queries, start, end).items():
+            results.append(clean_row(dict(day=day, query=query, device=device, url="",
+                engine=self.name, kind="平均", position=row["position"],
+                impressions=row["impressions"], clicks=row["clicks"])))
+        return results
+
+    def hourly(self, queries, start, end):
+        pacific = ZoneInfo("America/Los_Angeles")
+        rows = self.query_rows(queries, start.astimezone(pacific).date(), end.astimezone(pacific).date(), hourly=True)
+        for (hour, query, _), row in rows.items():
+            observed = datetime.fromisoformat(hour)
+            if start <= observed <= end:
+                yield keyword(query), row
+
+    def query_rows(self, queries, start, end, *, hourly=False):
         token = request_json(TOKEN, {"grant_type": "refresh_token", "client_id": self.creds["id"],
                                      "client_secret": self.creds["secret"],
                                      "refresh_token": self.creds["refresh"]}, form=True)["access_token"]
@@ -151,21 +168,18 @@ class Google:
             offset = 0
             while True:
                 body = {"startDate": start.isoformat(), "endDate": end.isoformat(), "type": "web",
-                        "dimensions": ["date", "query", "device"], "rowLimit": 25000,
-                        "startRow": offset, "dataState": "all" if fresh else "final",
+                        "dimensions": ["hour" if hourly else "date", "query", "device"], "rowLimit": 25000,
+                        "startRow": offset, "dataState": "hourly_all" if hourly else "final",
                         "dimensionFilterGroups": [{"filters": [{"dimension": "query",
                             "operator": "includingRegex", "expression": expression}]}]}
                 rows = request_json(endpoint, body, {"Authorization": "Bearer " + token}).get("rows", [])
                 for row in rows:
-                    day, query, device = row["keys"]
-                    if keyword(query) in wanted:
-                        results[day, query, device] = clean_row(dict(day=day, query=query, device=device, url="",
-                            engine=self.name, kind="平均", position=row["position"],
-                            impressions=row["impressions"], clicks=row["clicks"]))
+                    if keyword(row["keys"][1]) in wanted:
+                        results[tuple(row["keys"])] = row
                 if len(rows) < 25000:
                     break
                 offset += 25000
-        return list(results.values())
+        return results
 
 
 class Bing:
