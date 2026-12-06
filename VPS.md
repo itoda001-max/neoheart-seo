@@ -25,7 +25,7 @@ VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json
 
 ## Yahoo! JAPAN・Bingの定点順位
 
-serp neoheart で照会数だけを確認できます。実測にはApinoaの契約とAPI鍵を用意し、serp neoheart --key-file /etc/neoheart-seo/credentials/apinoa.key --max-requests 1032 を実行します。鍵ファイルは所有者だけに読み取りを許可します。初回は少数語分の上限を指定して応答を確認してください。定期収集は実測と利用枠を確認してから設定します。コードは定期課金を自動で開始しません。
+serp neoheart で照会数だけを確認できます。実測にはReefAPIのAPI鍵を用意し、serp neoheart --key-file /etc/neoheart-seo/credentials/reef.key --max-requests 1032 --max-credits 1548 を実行します。鍵ファイルは所有者だけに読み取りを許可します。ReefAPIの開始時の無料枠は1,000クレジットです。日本のYahoo! JAPANは2、Bingは1クレジットを使うため、516語を両方で1回測るには1,548クレジットです。初回は少数語分の上限を指定して応答を確認してください。--engine bing または --engine yahoo-japan で絞り込めます。定期収集は実測と利用枠を確認してから設定します。コードは定期課金を自動で開始しません。
 
 検索結果は日本の自然検索、上位10件を対象にし、計測した順位・10位以内の未掲載・取得範囲不足・取得失敗を区別します。snapshot で既存のGoogle実績と合わせ、Windows版 v0.4.5 以降への起動時同期データとして配信できます。
 
