@@ -11,6 +11,7 @@ from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import grc
 import updater
+from vps_sync import synchronize
 from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
@@ -107,7 +108,7 @@ class Desktop:
         self.reload()
         self.show_page(self.dashboard.pane)
         self.poll_id = root.after(150, self.poll)
-        root.after_idle(lambda: self.guard(self.startup_fetch if skip_update else self.startup_update))
+        root.after_idle(lambda: self.guard(self.startup_data if skip_update else self.startup_update))
 
     def page(self, text):
         box = ttk.Frame(self.content, padding=(17, 14))
@@ -207,7 +208,7 @@ class Desktop:
             if manual:
                 self.status.set("本体の更新確認には配布版の実行ファイルを使用してください。")
             else:
-                self.startup_fetch()
+                self.startup_data()
             return
 
         def check():
@@ -221,7 +222,7 @@ class Desktop:
             if failure:
                 self.status.set("本体を更新できませんでした。 " + failure)
                 if not manual:
-                    self.startup_fetch()
+                    self.startup_data()
             elif candidate:
                 try:
                     updater.install_after_exit(candidate, executable, self.store.root)
@@ -235,9 +236,21 @@ class Desktop:
                 self.status.set("更新URLに新しいバージョンはありません。")
             else:
                 self.status.set("ソフト本体は更新不要です。")
-                self.startup_fetch()
+                self.startup_data()
 
         self.work("ソフト本体の更新を確認中…", check, checked)
+
+    def startup_data(self):
+        config = self.store.root / "vps-sync.json"
+        if not config.is_file():
+            self.startup_fetch()
+            return
+        def sync():
+            try:
+                return synchronize(self.store, config)
+            except (OSError, ValueError, KeyError, TypeError) as exc:
+                return "VPSと同期できませんでした。 " + (str(exc) if isinstance(exc, ValueError) else type(exc).__name__)
+        self.work("VPSから最新順位を同期中…", sync, self.completed)
 
     def startup_fetch(self):
         if self.store.setting("startup_fetch", "0") != "1":

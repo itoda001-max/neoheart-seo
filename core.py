@@ -160,7 +160,7 @@ class Store:
                        (site, site_url(url), query, keyword(query), group, rowid))
             self.check_enabled_limit(db)
 
-    def add_rows(self, entries, refresh=False):
+    def add_rows(self, entries, refresh=False, *, snapshot_time=None):
         statement = "INSERT OR IGNORE INTO metrics VALUES (?,?,?,?,?,?,?,?,?,?,?)"
         if refresh:
             statement = """INSERT INTO metrics VALUES (?,?,?,?,?,?,?,?,?,?,?)
@@ -168,9 +168,18 @@ class Store:
                 position=excluded.position, impressions=excluded.impressions,
                 clicks=excluded.clicks,status=excluded.status"""
         with self.connect() as db:
+            if snapshot_time is not None:
+                db.execute("BEGIN IMMEDIATE")
+                previous = db.execute("SELECT value FROM settings WHERE key='vps_snapshot_generated_at'").fetchone()
+                if previous and snapshot_time <= datetime.fromisoformat(previous[0]):
+                    return None
             before = db.total_changes
             db.executemany(statement, (tuple(row[k] for k in FIELDS) for row in entries))
-            return db.total_changes - before
+            count = db.total_changes - before
+            if snapshot_time is not None:
+                db.execute("INSERT OR REPLACE INTO settings VALUES ('vps_snapshot_generated_at', ?)",
+                           (snapshot_time.isoformat(),))
+            return count
 
     def history(self, query="", engine="", days=0, device="", url="", limit=0):
         where, args = [], []

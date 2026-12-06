@@ -23,8 +23,16 @@ VPSのデータベースは /var/lib/neoheart-seo/サイトID/seo.sqlite3 です
 
 VPS上で python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json today neoheart を実行します。Search Consoleの時間別データから、日本時間の午前0時以降を当日分として速報表示します。表示回数で重み付けし、端末をまたいだキーワード別平均順位を計算します。速報の行は確定履歴に保存しません。Googleから当日分が返らなければ、未取得を表示します。
 
+## Windows版への自動同期
+
+VPSの検索実績収集後に snapshot SITE OUTPUT を専用サービスユーザーで実行します。確定実績90日分と当日の速報を単一のJSONに書き、完了時に置き換えます。共有出力ディレクトリには収集ユーザーだけが書き込み、読み取り専用SSHユーザーは指定のスナップショットだけを強制コマンドで返します。SSHの許可範囲は管理PCの接続元IPに限定します。
+
+Windowsのデータ保存先に vps-sync.json を配置します。項目は host、port、user、identity、known_hosts、property です。identity と known_hosts は設定ファイルからの相対パスまたは絶対パスです。known_hosts にはVPSコンソールで照合したサーバーの公開ホスト鍵を登録します。首尾一貫したデータ管理のため、同期先プロパティと同じGoogleプロパティをWindows版でも設定します。Windows OpenSSHが必要です。
+
+起動時に最新のスナップショットを受け取り、既存履歴へ追加または同じキーの実績値を更新します。通信や照合に失敗した場合は、保存済み内訳を保持し、画面下部に同期エラーを表示します。鍵ファイルや認証情報は配布ZIPに含まれません。
+
 ## Windowsで見る方法
 
-VPS上で権限を持つ運用者が、例えば python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json --data-dir /var/lib/neoheart-seo export neoheart /保存先/neoheart.csv を実行します。CSVをSFTPで管理PCへ取得し、NeoHeart SEO の「順位と検索実績」→「CSV取込」からサイト単位で読み込みます。別会社のCSVを同一のWindowsデータフォルダーに混ぜず、各社用の別データフォルダーを --data-dir で指定して起動してください。保存先の実データや資格情報は配布物に含めません。自動同期と定期メールは将来追加します。
+VPS上で権限を持つ運用者が、例えば python3 /opt/neoheart-seo/vps.py --config /etc/neoheart-seo/sites.json --data-dir /var/lib/neoheart-seo export neoheart /保存先/neoheart.csv を実行します。CSVをSFTPで管理PCへ取得し、NeoHeart SEO の「順位と検索実績」→「CSV取込」からサイト単位で読み込みます。別会社のCSVを同一のWindowsデータフォルダーに混ぜず、各社用の別データフォルダーを --data-dir で指定して起動してください。保存先の実データや資格情報は配布物に含めません。定期メールは将来追加します。
 
 Googleに対する収集はVPSの外向きHTTPSです。データ転送や運用管理にはXServer VPSのSSHを使い、取得用の公開Webポートは必要ありません。SSHの設定は https://vps.xserver.ne.jp/support/manual/man_server_ssh_connect.php を参照してください。
