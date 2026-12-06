@@ -10,6 +10,7 @@ import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
 
 import grc
+import updater
 from core import FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
@@ -22,7 +23,7 @@ NAVY, TEXT, TEAL, PAPER = "#142741", "#152238", "#087D82", "#F1F4F8"
 
 
 class Desktop:
-    def __init__(self, root, store):
+    def __init__(self, root, store, skip_update=False):
         self.root, self.store = root, store
         self.queue, self.busy = queue.Queue(), False
         root.title("NeoHeart SEO " + VERSION)
@@ -104,8 +105,8 @@ class Desktop:
         self.activity_tab()
         self.reload()
         self.show_page(self.dashboard.pane)
-        root.after(150, self.poll)
-        root.after_idle(lambda: self.guard(self.startup_fetch))
+        self.poll_id = root.after(150, self.poll)
+        root.after_idle(lambda: self.guard(self.startup_fetch if skip_update else self.startup_update))
 
     def page(self, text):
         box = ttk.Frame(self.content, padding=(17, 14))
@@ -132,8 +133,57 @@ class Desktop:
     def fetch(self):
         self.work("公式APIから取得中…", lambda: collect(self.store, 90), self.completed)
 
+    def startup_update(self, manual=False):
+        folder = self.store.setting("update_folder")
+        executable = updater.executable_path()
+        if not folder or executable is None:
+            if manual:
+                self.status.set("配布版の実行ファイルで更新フォルダーを設定してください。")
+            else:
+                self.startup_fetch()
+            return
+
+        def check():
+            try:
+                return updater.stage_update(folder, VERSION, executable), None
+            except (OSError, ValueError) as exc:
+                return None, str(exc)
+
+        def checked(result):
+            candidate, failure = result
+            if failure:
+                self.status.set("本体を更新できませんでした。 " + failure)
+            elif candidate:
+                try:
+                    updater.install_after_exit(candidate, executable, self.store.root)
+                except OSError as exc:
+                    candidate[1].unlink(missing_ok=True)
+                    self.status.set("本体の更新を開始できませんでした。 " + str(exc))
+                    return
+                self.root.after_cancel(self.poll_id)
+                self.root.destroy()
+            elif manual:
+                self.status.set("更新フォルダーに新しいバージョンはありません。")
+            else:
+                self.status.set("ソフト本体は更新不要です。")
+                self.startup_fetch()
+
+        self.work("ソフト本体の更新を確認中…", check, checked)
+
+    def choose_update_folder(self):
+        folder = filedialog.askdirectory(parent=self.root, title="管理者が用意した本体の更新フォルダーを選択")
+        if folder:
+            self.store.save({"update_folder": str(Path(folder).resolve())})
+            self.update_folder.set(folder)
+            self.status.set("更新フォルダーを保存しました。次回起動時から本体を確認します。")
+
+    def disable_updates(self):
+        self.store.save({"update_folder": ""})
+        self.update_folder.set("未設定")
+        self.status.set("本体の自動更新を停止しました。")
+
     def startup_fetch(self):
-        if self.store.setting("startup_fetch", "1") != "1":
+        if self.store.setting("startup_fetch", "0") != "1":
             return
         if not any(row["enabled"] for row in self.store.keywords()):
             return
@@ -172,6 +222,7 @@ class Desktop:
         threading.Thread(target=run, daemon=True).start()
 
     def poll(self):
+        self.poll_id = self.root.after(150, self.poll)
         try:
             callback, result, error = self.queue.get_nowait()
         except queue.Empty:
@@ -180,7 +231,6 @@ class Desktop:
             self.busy = False
             self.status.set("処理が完了しました。")
             self.guard(lambda: self.error(error) if error else callback(result))
-        self.root.after(150, self.poll)
 
     def tree(self, parent, columns, names, widths, height=10):
         container = ttk.Frame(parent)
@@ -278,9 +328,18 @@ class Desktop:
         self.connections = ttk.Label(pane, text="", padding=(0, 8))
         self.connections.pack(anchor="w")
         ttk.Label(pane, text="データ保存先  " + str(self.store.root), wraplength=650).pack(anchor="w")
+        ttk.Label(pane, text="ソフト本体の自動更新", style="Section.TLabel").pack(anchor="w", pady=(13, 2))
+        ttk.Label(pane, text="配布元の管理者だけが書き込めるフォルダーを選択します。").pack(anchor="w")
+        self.update_folder = tk.StringVar(value=self.store.setting("update_folder") or "未設定")
+        ttk.Label(pane, textvariable=self.update_folder, wraplength=650).pack(anchor="w", pady=(2, 4))
+        update_bar = ttk.Frame(pane)
+        update_bar.pack(fill="x")
+        self.button(update_bar, "更新フォルダーを選択", self.choose_update_folder)
+        self.button(update_bar, "本体の更新を確認", lambda: self.startup_update(manual=True))
+        self.button(update_bar, "本体の自動更新を停止", self.disable_updates)
         pane = self.page("スケジュール・メール")
         ttk.Label(pane, text="スケジュール・メール", style="ViewTitle.TLabel").pack(anchor="w")
-        self.startup_enabled = tk.BooleanVar(value=self.store.setting("startup_fetch", "1") == "1")
+        self.startup_enabled = tk.BooleanVar(value=self.store.setting("startup_fetch", "0") == "1")
         ttk.Checkbutton(pane, text="起動時にGoogle・Bingの検索実績を取得する", variable=self.startup_enabled,
                         command=lambda: self.store.save({"startup_fetch": "1" if self.startup_enabled.get() else "0"})
                         ).pack(anchor="w", pady=(12, 4))
@@ -311,15 +370,16 @@ class Desktop:
     def reload(self):
         self.keywords.delete(*self.keywords.get_children())
         rows = self.store.keywords()
-        query_list = sorted({r["query"] for r in rows})
+        query_list = {r["query"] for r in rows}
         for row in rows:
             self.keywords.insert("", "end", iid=str(row["rowid"]), values=(
                 "有効" if row["enabled"] else "停止", row["site"], row["query"], row["url"], row["group_name"]))
-        self.filters[0]["values"] = ["", *query_list]
         self.activity.delete(*self.activity.get_children())
         with self.store.connect() as db:
+            query_list.update(row["query"] for row in db.execute("SELECT DISTINCT query FROM metrics"))
             for row in db.execute("SELECT * FROM activity ORDER BY rowid DESC LIMIT 200"):
                 self.activity.insert("", "end", values=(row["time"][:19].replace("T", " "), row["action"], row["detail"]))
+        self.filters[0]["values"] = ["", *sorted(query_list)]
         def connected(name):
             return "設定済み" if (self.store.root / (name + ".dpapi")).exists() else "未設定"
         self.connections["text"] = ("Google " + connected("google") + "   Bing " + connected("bing")
@@ -635,6 +695,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--version", action="version", version=VERSION)
     parser.add_argument("--scheduled", action="store_true")
+    parser.add_argument("--skip-update", action="store_true", help=argparse.SUPPRESS)
     parser.add_argument("--inspect-dat")
     parser.add_argument("--data-dir", type=Path)
     parser.add_argument("--import-grc", nargs="+", metavar="DAT")
@@ -660,7 +721,7 @@ def main():
             raise SystemExit(1)
         return
     root = tk.Tk()
-    Desktop(root, store)
+    Desktop(root, store, skip_update=args.skip_update)
     root.mainloop()
 
 
