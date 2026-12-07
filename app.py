@@ -8,6 +8,8 @@ import sys
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox, simpledialog, ttk
+from urllib.parse import urlencode
+import webbrowser
 
 import grc
 import updater
@@ -22,6 +24,11 @@ from providers import google_authorize, secret_read, secret_save, suggestions
 RELEASE = json.loads((Path(__file__).parent / "version.json").read_text(encoding="utf-8"))
 VERSION = RELEASE["version"]
 NAVY, TEXT, TEAL, PAPER = "#142741", "#152238", "#087D82", "#F1F4F8"
+SEARCH_PAGES = {
+    "Google": ("https://www.google.co.jp/search", "q"),
+    "Bing": ("https://www.bing.com/search", "q"),
+    "Yahoo! JAPAN": ("https://search.yahoo.co.jp/search", "p"),
+}
 
 
 class Desktop:
@@ -385,7 +392,7 @@ class Desktop:
         grc_bar = ttk.Frame(pane)
         grc_bar.pack(fill="x", pady=(6, 0))
         self.button(grc_bar, "GRC取込キーワードをすべて有効化", self.enable_grc_keywords)
-        self.button(grc_bar, "Bing週次の優先30語", self.open_bing_priority)
+        self.button(grc_bar, "重点30語・手動順位確認", self.open_bing_priority)
         ttk.Label(pane, text="調査した候補は確認画面から選んで登録できます。").pack(anchor="w", pady=(8, 0))
         self.keywords = self.tree(pane, ("enabled", "site", "query", "url", "group"),
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
@@ -393,19 +400,20 @@ class Desktop:
     def open_bing_priority(self):
         config = self.store.root / "vps-sync.json"
         if not config.is_file():
-            raise ValueError("Bingの週次計測を利用するにはVPS同期設定が必要です。")
-        self.work("VPSの週次キーワードを確認中…", lambda: read_bing_priority(config),
+            raise ValueError("重点30語を読み込むにはVPS同期設定が必要です。")
+        self.work("VPSの重点キーワードを確認中…", lambda: read_bing_priority(config),
                   lambda result: self.edit_bing_priority(config, result))
 
     def edit_bing_priority(self, config, result):
         window = tk.Toplevel(self.root)
-        window.title("Bing週次の優先30語")
+        window.title("重点30語・手動順位確認")
         window.transient(self.root)
         window.geometry("650x600")
         window.minsize(520, 430)
         pane = ttk.Frame(window, padding=16)
         pane.pack(fill="both", expand=True)
-        ttk.Label(pane, text="週1回・30語まで。入れ替えの保存ではクレジットを消費しません。").pack(anchor="w")
+        ttk.Label(pane, text="1語ずつブラウザーで確認し、目視した自然検索順位を記録します。",
+                  wraplength=480).pack(anchor="w")
         selected = list(result["keywords"])
         candidates = result["candidates"]
         actions = ttk.Frame(pane)
@@ -415,7 +423,48 @@ class Desktop:
         replacement = tk.StringVar(window)
         choices = ttk.Combobox(pane, textvariable=replacement, values=candidates)
         choices.pack(side="bottom", fill="x", pady=(10, 4))
-        listing = self.tree(pane, ("number", "query"), ("No.", "週次計測キーワード"), (55, 460), height=10)
+        manual = ttk.Frame(pane)
+        manual.pack(side="bottom", fill="x", pady=(8, 0))
+        engine = tk.StringVar(window, "Google")
+        ttk.Combobox(manual, textvariable=engine, values=tuple(SEARCH_PAGES), width=13,
+                     state="readonly").pack(side="left", padx=(0, 5))
+        listing = self.tree(pane, ("number", "query"), ("No.", "重点キーワード"), (55, 460), height=10)
+
+        def selected_query():
+            slots = listing.selection()
+            if len(slots) != 1:
+                raise ValueError("一覧からキーワードを1つ選んでください。")
+            return selected[int(slots[0])]
+
+        def open_search():
+            url, parameter = SEARCH_PAGES[engine.get()]
+            if not webbrowser.open_new_tab(f"{url}?{urlencode({parameter: selected_query()})}"):
+                raise ValueError("既定のブラウザーを開けませんでした。")
+
+        def record_rank():
+            query, source = selected_query(), engine.get()
+            value = simpledialog.askstring("手動順位を記録",
+                f"{source} ／ {query}\n自然検索順位を整数で入力。見つからなければ「未掲載」と入力してください。",
+                parent=window)
+            if value is None:
+                return
+            value = value.strip()
+            if value != "未掲載" and (not value.isdecimal() or len(value) > 6 or int(value) < 1):
+                raise ValueError("1以上の整数、または「未掲載」を入力してください。")
+            found = value != "未掲載"
+            self.store.add_rows([clean_row(dict(day=now().date().isoformat(), query=query,
+                engine=source, kind="手動定点", device="PC", position=int(value) if found else None,
+                status="取得" if found else "確認範囲に未掲載"))], refresh=True)
+            feedback.set(f"{source} ／ {query} の手動順位を記録しました。")
+
+        def show_history():
+            self.filter_query.set(selected_query())
+            self.filter_engine.set(engine.get())
+            self.filter_device.set("")
+            self.filter_url.set("")
+            self.reload_history()
+            self.show_page(self.history_pane)
+            window.destroy()
 
         def redraw(index=0):
             listing.delete(*listing.get_children())
@@ -457,6 +506,9 @@ class Desktop:
             self.status.set("Bingの週次計測キーワード30語をVPSに保存しました。")
 
         choices.bind("<KeyRelease>", filter_candidates)
+        self.button(manual, "検索を開く", open_search)
+        self.button(manual, "順位を記録", record_rank, True)
+        self.button(manual, "履歴", show_history)
         self.button(actions, "選択した語を入れ替え", replace)
         self.button(actions, "VPSに保存", save, True)
         redraw()
