@@ -47,6 +47,7 @@ class SitesTest(VpsCase):
         with self.assertRaises(ValueError):
             vps.site_store(self.root, dict(self.site, property="sc-domain:other.jp"))
 
+    @unittest.skipUnless(os.name == "posix", "VPS file permissions apply to Linux")
     def test_oauth_permissions_checked(self):
         os.chmod(self.site["oauth"], 0o644)
         with self.assertRaises(ValueError):
@@ -65,6 +66,7 @@ class FakeGoogle:
                                device="MOBILE", position=2, impressions=5, clicks=1))]
 
 
+@unittest.skipUnless(os.name == "posix", "VPS collection runs on Linux with system time zone data")
 class CollectTest(VpsCase):
     def test_collect_once_per_day_and_snapshot(self):
         FakeGoogle.calls = []
