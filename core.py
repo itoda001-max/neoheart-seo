@@ -156,8 +156,11 @@ class Store:
         if not keyword(query) or len(query) > 500:
             raise ValueError("検索語を確認してください。")
         with self.connect() as db:
-            db.execute("UPDATE keywords SET site=?, url=?, query=?, norm=?, group_name=? WHERE rowid=?",
-                       (site, site_url(url), query, keyword(query), group, rowid))
+            try:
+                db.execute("UPDATE keywords SET site=?, url=?, query=?, norm=?, group_name=? WHERE rowid=?",
+                           (site, site_url(url), query, keyword(query), group, rowid))
+            except sqlite3.IntegrityError:
+                raise ValueError("同じサイト・対象URLに既に登録されている検索語です。") from None
             self.check_enabled_limit(db)
 
     def add_rows(self, entries, refresh=False, *, snapshot_time=None):
@@ -181,8 +184,11 @@ class Store:
                            (snapshot_time.isoformat(),))
             return count
 
-    def history(self, query="", engine="", days=0, device="", url="", limit=0):
+    def history(self, query="", engine="", days=0, device="", url="", limit=0, since=""):
         where, args = [], []
+        if since:
+            where.append("day>=?")
+            args.append(since)
         for field, value in (("query", query), ("engine", engine), ("device", device), ("url", url)):
             if value:
                 where.append(field + "=?")

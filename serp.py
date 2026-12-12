@@ -76,11 +76,11 @@ def search(engine, query, target, api_key):
     stamp = datetime.fromisoformat(meta["fetched_at"])
     if stamp.tzinfo is None or stamp.astimezone(JST).date() != now().date():
         raise ValueError("当日の計測日時を確認できません。")
-    items = payload[field]
-    positions = {row["position"] for row in items
-                 if type(row["position"]) is int and 1 <= row["position"] <= DEPTH}
-    rank = min((row["position"] for row in items if row["position"] in positions
-                and target_matches(target, row["url"])), default=None)
+    items = [row for row in payload.get(field) or () if isinstance(row, dict)]
+    positions = {row.get("position") for row in items
+                 if type(row.get("position")) is int and 1 <= row["position"] <= DEPTH}
+    rank = min((row["position"] for row in items if row.get("position") in positions
+                and isinstance(row.get("url"), str) and target_matches(target, row["url"])), default=None)
     if rank is not None:
         status = "取得"
     elif positions == set(range(1, DEPTH + 1)):

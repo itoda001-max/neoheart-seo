@@ -1,6 +1,7 @@
 """URL-scoped GRC overview and site-wide search performance."""
 from datetime import date, timedelta
 import math
+import re
 import tkinter as tk
 from tkinter import ttk
 
@@ -97,7 +98,8 @@ class Dashboard:
     def refresh(self):
         url = self.desktop.url.get()
         active = {row["norm"] for row in self.rows if row["url"] == url and row["enabled"]}
-        preferred = [keyword(term) for term in self.store.setting("preferred", "パソコン修理、データ復旧").split("、")]
+        preferred = [keyword(term) for term in re.split(r"[、,，\n]", self.store.setting("preferred", "パソコン修理、データ復旧"))
+                     if term.strip()]
         candidates = []
         previous = self.table.selection()
         self.table.delete(*self.table.get_children())

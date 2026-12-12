@@ -209,8 +209,12 @@ class Bing:
             else:
                 day = datetime.fromisoformat(value.replace("Z", "+00:00")).date()
             if start <= day <= end:
+                # Bing reports 0 or -1 when a day has no ranked impression.
+                position = row.get("AvgImpressionPosition")
+                if not isinstance(position, (int, float)) or position < 1:
+                    position = ""
                 output.append(clean_row(dict(day=day.isoformat(), query=row["Query"],
-                    engine="Bing", kind="平均", device="全端末", position=row.get("AvgImpressionPosition") or "",
+                    engine="Bing", kind="平均", device="全端末", position=position,
                     impressions=row.get("Impressions", 0), clicks=row.get("Clicks", 0))))
         return output
 

@@ -106,7 +106,7 @@ def period(store, day, cycle):
         anchor = day-timedelta(days=day.weekday())
         end, start = anchor-timedelta(days=1), anchor-timedelta(days=7)
         prior_end, prior_start = start-timedelta(days=1), start-timedelta(days=7)
-    rows = [r for r in store.history(days=75) if r["kind"] == "平均"]
+    rows = [r for r in store.history(since=prior_start.isoformat()) if r["kind"] == "平均" and r["day"] <= end.isoformat()]
     summary = []
     for engine in ("Google", "Bing"):
         def totals(begin, finish):
@@ -174,7 +174,13 @@ def scheduled_cycle(store):
     if current.strftime("%H:%M") < store.setting("schedule_time", "09:00"):
         return
     planned = current.date().isoformat()
-    collect(store, planned=planned)
+    try:
+        collect(store, planned=planned)
+    except ValueError as exc:
+        # Missing keywords or sources must not block the daily backup and report.
+        if reserve(store, f"{planned}:collect-skipped", retry=False):
+            finish(store, f"{planned}:collect-skipped", "done", str(exc))
+            store.log("予約計測スキップ", str(exc))
     backup_dir = store.root / "backups"
     backup_dir.mkdir(exist_ok=True)
     backup_file = backup_dir / (planned + ".sqlite3")

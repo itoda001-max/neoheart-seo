@@ -60,7 +60,11 @@ Google/Bingの資格情報とSMTP設定はWindows DPAPIで保護し、DBバッ�
 - ネオハートのライブ接続・実メール・PC停止後の予約復旧・最大件数性能は受入前に確認する。Yahoo! JAPAN自動取得、クラウド版、PDF一括配信はこの先行版の受入対象外。
 - インストーラー、アプリのコード署名は未実施。組織のWindows設定で未署名バイナリの起動可否を確認する。配布ZIPは社内検証用。
 
+## テスト
+
+ソースのフォルダーで `python -m unittest discover -s tests` を実行します。外部ライブラリ、実データ、認証情報は不要です。GRC DATは `tests/grc_fixture.py` が合成した架空データを使います。Tkと画面がある環境では画面の起動確認も行い、ない環境では該当テストを省略します。
+
 ## ビルド
 
-Windows x64で Python 3.15、Tk、PyInstaller 6.22.3。Gitでソース管理し、`version.json` を表示・配布名の版の定義とする。`Build.ps1` はバージョンとGitコミット、SHA-256を配布情報に記録する。
+Windows x64で Python 3.15、Tk、PyInstaller 6.22.3。ビルド前に上記のテストを実行する。Gitでソース管理し、`version.json` を表示・配布名の版の定義とする。`Build.ps1` はバージョンとGitコミット、SHA-256を配布情報に記録する。
 
