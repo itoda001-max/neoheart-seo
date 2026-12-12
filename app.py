@@ -14,7 +14,7 @@ import webbrowser
 import grc
 import updater
 from vps_sync import read_bing_priority, synchronize, write_bing_priority
-from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, now, site_url
+from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, keyword, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
 from dashboard import Dashboard
@@ -408,7 +408,7 @@ class Desktop:
         window = tk.Toplevel(self.root)
         window.title("重点30語・手動順位確認")
         window.transient(self.root)
-        window.geometry("650x600")
+        window.geometry("760x600")
         window.minsize(520, 430)
         pane = ttk.Frame(window, padding=16)
         pane.pack(fill="both", expand=True)
@@ -428,7 +428,9 @@ class Desktop:
         engine = tk.StringVar(window, "Google")
         ttk.Combobox(manual, textvariable=engine, values=tuple(SEARCH_PAGES), width=13,
                      state="readonly").pack(side="left", padx=(0, 5))
-        listing = self.tree(pane, ("number", "query"), ("No.", "重点キーワード"), (55, 460), height=10)
+        listing = self.tree(pane, ("number", "query", *SEARCH_PAGES),
+                            ("No.", "重点キーワード", *(f"{name} 前回" for name in SEARCH_PAGES)),
+                            (45, 250, 95, 95, 115), height=10)
 
         def selected_query():
             slots = listing.selection()
@@ -436,10 +438,12 @@ class Desktop:
                 raise ValueError("一覧からキーワードを1つ選んでください。")
             return selected[int(slots[0])]
 
-        def open_search():
-            url, parameter = SEARCH_PAGES[engine.get()]
-            if not webbrowser.open_new_tab(f"{url}?{urlencode({parameter: selected_query()})}"):
-                raise ValueError("既定のブラウザーを開けませんでした。")
+        def open_search(names=None):
+            query = selected_query()
+            for name in names or (engine.get(),):
+                url, parameter = SEARCH_PAGES[name]
+                if not webbrowser.open_new_tab(f"{url}?{urlencode({parameter: query})}"):
+                    raise ValueError("既定のブラウザーを開けませんでした。")
 
         def record_rank():
             query, source = selected_query(), engine.get()
@@ -456,6 +460,7 @@ class Desktop:
                 engine=source, kind="手動定点", device="PC", position=int(value) if found else None,
                 status="取得" if found else "確認範囲に未掲載"))], refresh=True)
             feedback.set(f"{source} ／ {query} の手動順位を記録しました。")
+            redraw(int(listing.selection()[0]))
 
         def show_history():
             self.filter_query.set(selected_query())
@@ -468,8 +473,10 @@ class Desktop:
 
         def redraw(index=0):
             listing.delete(*listing.get_children())
+            latest = self.store.latest_manual(selected)
             for slot, query in enumerate(selected):
-                listing.insert("", "end", iid=str(slot), values=(slot + 1, query))
+                listing.insert("", "end", iid=str(slot), values=(slot + 1, query, *(
+                    manual_label(latest.get((keyword(query), name))) for name in SEARCH_PAGES)))
             listing.selection_set(str(index))
             listing.see(str(index))
 
@@ -507,6 +514,7 @@ class Desktop:
 
         choices.bind("<KeyRelease>", filter_candidates)
         self.button(manual, "検索を開く", open_search)
+        self.button(manual, "3社まとめて開く", lambda: open_search(tuple(SEARCH_PAGES)))
         self.button(manual, "順位を記録", record_rank, True)
         self.button(manual, "履歴", show_history)
         self.button(actions, "選択した語を入れ替え", replace)
@@ -902,6 +910,13 @@ class Desktop:
                 self.store.backup(target)
                 self.store.restore(path)
             self.work("復元中…", restore, lambda _: self.completed("復元しました。アプリ再起動後に設定を確認してください。"))
+
+
+def manual_label(row):
+    if row is None:
+        return "—"
+    value = f"{row['position']:.0f}位" if row["position"] is not None else "未掲載"
+    return f"{value} ({row['day'][5:].replace('-', '/')})"
 
 
 def split_terms(text):

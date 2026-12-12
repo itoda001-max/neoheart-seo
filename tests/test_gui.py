@@ -37,6 +37,22 @@ class GuiSmokeTest(StoreCase):
             desktop.filter_query.set("パソコン修理")
             desktop.reload_history()
             root.update()
+            opened = []
+            words = [f"語{i}" for i in range(30)]
+            with mock.patch("webbrowser.open_new_tab", lambda url: opened.append(url) or True):
+                desktop.edit_bing_priority(self.folder / "vps-sync.json",
+                                           {"keywords": words, "candidates": words, "revision": "r"})
+                root.update()
+                window = root.winfo_children()[-1]
+                def walk(widget):
+                    yield widget
+                    for child in widget.winfo_children():
+                        yield from walk(child)
+                from tkinter import ttk
+                target = next(b for b in walk(window) if isinstance(b, ttk.Button) and "3社" in str(b.cget("text")))
+                target.invoke()
+            self.assertEqual(len(opened), 3)
+            self.assertIn("search.yahoo.co.jp", opened[2])
         finally:
             root.destroy()
 

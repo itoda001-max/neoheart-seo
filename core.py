@@ -206,6 +206,20 @@ class Store:
         with self.connect() as db:
             return db.execute(sql, args).fetchall()
 
+    def latest_manual(self, queries=None, before=""):
+        """Latest hand-checked fixed-point rank per (normalized query, engine)."""
+        sql = """SELECT m.* FROM metrics AS m WHERE m.kind='手動定点' AND m.day = (
+                     SELECT max(day) FROM metrics AS n WHERE n.kind='手動定点'
+                     AND n.query=m.query AND n.engine=m.engine AND (?='' OR n.day<=?))"""
+        wanted = {keyword(query) for query in queries} if queries is not None else None
+        latest = {}
+        with self.connect() as db:
+            for row in db.execute(sql + " ORDER BY m.day, m.rowid", (before, before)):
+                key = (keyword(row["query"]), row["engine"])
+                if wanted is None or key[0] in wanted:
+                    latest[key] = row
+        return latest
+
     def backup(self, target):
         target = Path(target)
         if target.exists():

@@ -96,6 +96,47 @@ def finish(store, key, state, message):
                    (state, now().isoformat(), message, key))
 
 
+ALERT_DROP = 5
+ALERT_LINES = 10
+ALERT_MIN_IMPRESSIONS = 10
+
+
+def rank_alerts(store, rows, current, prior):
+    """Large drops: hand-checked fixed points first, then Google averages with enough impressions."""
+    alerts = []
+    now_ranks = store.latest_manual(before=current[1].isoformat())
+    old_ranks = store.latest_manual(before=prior[1].isoformat())
+    for key, row in sorted(now_ranks.items()):
+        old = old_ranks.get(key)
+        if old is None or row["day"] < current[0].isoformat() or old["day"] < prior[0].isoformat():
+            continue
+        if old["position"] is None:
+            continue
+        if row["position"] is None:
+            alerts.append(f"手動定点 {row['engine']}「{row['query']}」 {old['position']:.0f}位 → 未掲載")
+        elif row["position"] - old["position"] >= ALERT_DROP:
+            alerts.append(f"手動定点 {row['engine']}「{row['query']}」 {old['position']:.0f}位 → {row['position']:.0f}位")
+
+    def averages(begin, finish):
+        totals = {}
+        for r in rows:
+            if (r["engine"] == "Google" and r["position"] is not None and r["impressions"]
+                    and begin.isoformat() <= r["day"] <= finish.isoformat()):
+                key = keyword(r["query"])
+                weight, impressions, label = totals.get(key, (0, 0, r["query"]))
+                totals[key] = (weight + r["position"] * r["impressions"], impressions + r["impressions"], label)
+        return {key: (weight / impressions, impressions, label)
+                for key, (weight, impressions, label) in totals.items() if impressions >= ALERT_MIN_IMPRESSIONS}
+
+    latest, earlier = averages(*current), averages(*prior)
+    drops = sorted(((value[0] - earlier[key][0], key) for key, value in latest.items()
+                    if key in earlier and value[0] - earlier[key][0] >= ALERT_DROP), reverse=True)
+    for delta, key in drops:
+        alerts.append(f"Google実績「{latest[key][2]}」 平均 {earlier[key][0]:.1f} → {latest[key][0]:.1f}"
+                      f"（表示 {latest[key][1]:,.0f}回）")
+    return alerts[:ALERT_LINES]
+
+
 def period(store, day, cycle):
     if cycle == "monthly":
         end = day.replace(day=1)-timedelta(days=1)
@@ -124,6 +165,11 @@ def period(store, day, cycle):
             rank = f"{latest[2]:.1f}" if latest[2] is not None else "—"
             delta = f"、前期間比 {latest[1]-prior[1]:+.0f}クリック" if prior[3] else ""
             summary.append(f"{engine}　表示 {latest[0]:,.0f}、クリック {latest[1]:,.0f}、平均掲載順位 {rank}{delta}")
+    alerts = rank_alerts(store, rows, (start, end), (prior_start, prior_end))
+    if alerts:
+        summary.append("")
+        summary.append(f"順位の下落（{ALERT_DROP}位以上・最大{ALERT_LINES}件）")
+        summary.extend(alerts)
     report = "NeoHeart SEO 検索レポート\n" + f"{start} 〜 {end}\n\n" + "\n".join(summary)
     return f"{cycle}:{start}", report
 

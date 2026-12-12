@@ -113,3 +113,44 @@ class ScheduledCycleTest(StoreCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+def manual(day, query, engine, position):
+    return clean_row(dict(day=day, query=query, engine=engine, kind="手動定点", device="PC", position=position,
+                          status="取得" if position else "確認範囲に未掲載"))
+
+
+class AlertTest(StoreCase):
+    def report(self):
+        patches = at(2026, 12, 16)
+        with patches[0], patches[1]:
+            return jobs.period(self.store, date(2026, 12, 16), "weekly")[1]
+
+    def test_manual_and_google_drops_are_listed(self):
+        self.store.add_rows([
+            manual("2026-12-01", "修理", "Bing", 3), manual("2026-12-09", "修理", "Bing", 9),
+            manual("2026-12-02", "復旧", "Google", 4), manual("2026-12-10", "復旧", "Google", None),
+            manual("2026-12-02", "安定", "Google", 4), manual("2026-12-10", "安定", "Google", 6),
+            metric("2026-12-01", 1, position=3, impressions=50), metric("2026-12-08", 1, position=11, impressions=40),
+            clean_row(dict(day="2026-12-01", query="少数", engine="Google", kind="平均", device="MOBILE",
+                           position=1, impressions=1)),
+            clean_row(dict(day="2026-12-08", query="少数", engine="Google", kind="平均", device="MOBILE",
+                           position=40, impressions=1)),
+        ])
+        report = self.report()
+        self.assertIn("手動定点 Bing「修理」 3位 → 9位", report)
+        self.assertIn("手動定点 Google「復旧」 4位 → 未掲載", report)
+        self.assertIn("Google実績「修理」 平均 3.0 → 11.0", report)
+        self.assertNotIn("安定", report)
+        self.assertNotIn("少数", report)
+
+    def test_no_section_without_drops(self):
+        self.store.add_rows([manual("2026-12-09", "修理", "Bing", 2)])
+        self.assertNotIn("順位の下落", self.report())
+
+    def test_latest_manual_lookup(self):
+        self.store.add_rows([manual("2026-12-01", "ﾊﾟｿｺﾝ修理", "Bing", 3), manual("2026-12-09", "ﾊﾟｿｺﾝ修理", "Bing", 5)])
+        latest = self.store.latest_manual(["パソコン修理"])
+        self.assertEqual(latest[("パソコン修理", "Bing")]["position"], 5)
+        older = self.store.latest_manual(before="2026-12-05")
+        self.assertEqual(older[("パソコン修理", "Bing")]["position"], 3)
