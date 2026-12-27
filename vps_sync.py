@@ -1,20 +1,41 @@
 """Read an authenticated, site-scoped VPS snapshot over OpenSSH."""
-from datetime import datetime
+from datetime import datetime, timedelta
 import json
 import os
 from pathlib import Path
 import re
 import subprocess
 
-from core import clean_row
+from core import JST, clean_row, now
 
 MAX_SNAPSHOT = 192 * 1024 * 1024
 KINDS = ("平均", "平均速報（日本時間）")
+# The VPS publishes three times a day, so two silent days mean that collection stopped.
+STALE_AFTER = timedelta(days=2)
+
+
+def config_file(store):
+    return store.root / "vps-sync.json"
+
+
+def stale_notice(store, current):
+    """Describe a VPS that no longer publishes new data, or return an empty string."""
+    generated = store.setting("vps_snapshot_generated_at")
+    if not generated or not config_file(store).is_file():
+        return ""
+    generated = datetime.fromisoformat(generated)
+    age = current - generated
+    if age < STALE_AFTER:
+        return ""
+    return (f"VPSの順位データが{generated.astimezone(JST):%m/%d %H:%M}から更新されていません（{age.days}日経過）。"
+            "VPSへの接続、収集の停止、Google認証の期限切れを確認してください。")
 
 
 def synchronize(store, config_path):
     settings, payload = request_vps(config_path)
-    return import_snapshot(store, payload, settings["property"])
+    message = import_snapshot(store, payload, settings["property"])
+    notice = stale_notice(store, now())
+    return f"{message}\n{notice}" if notice else message
 
 
 def read_bing_priority(config_path):

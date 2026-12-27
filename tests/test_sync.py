@@ -3,7 +3,7 @@ import unittest
 from datetime import datetime, timedelta, timezone
 
 from support import StoreCase
-from vps_sync import import_snapshot
+from vps_sync import config_file, import_snapshot, stale_notice
 
 PROPERTY = "sc-domain:neoheart.jp"
 
@@ -34,6 +34,17 @@ class SnapshotTest(StoreCase):
         rows = self.store.history()
         self.assertEqual(len(rows), 3)
         self.assertEqual(next(r for r in rows if r["kind"] == "平均")["position"], 3)
+
+    def test_notice_when_the_vps_stops_publishing(self):
+        self.assertEqual(stale_notice(self.store, self.now), "")  # never synchronized
+        import_snapshot(self.store, snapshot([GOOGLE], self.now), PROPERTY)
+        week_later = self.now + timedelta(days=7)
+        self.assertEqual(stale_notice(self.store, week_later), "")  # VPS sync is not in use
+        config_file(self.store).write_text("{}", encoding="utf-8")
+        self.assertEqual(stale_notice(self.store, self.now + timedelta(hours=47)), "")
+        notice = stale_notice(self.store, week_later)
+        self.assertIn("12/12 09:00", notice)
+        self.assertIn("7日経過", notice)
 
     def test_fresh_and_final_are_kept_apart(self):
         import_snapshot(self.store, snapshot([GOOGLE, FRESH], self.now), PROPERTY)

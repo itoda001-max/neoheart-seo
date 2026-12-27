@@ -5,12 +5,14 @@ import re
 import tkinter as tk
 from tkinter import ttk
 
-from core import ACTIVE_LIMIT, keyword, now
+from core import ACTIVE_LIMIT, LIMIT_NOTICE_AT, keyword, now
 from grc_history import ENGINE_NAMES
 from grc_store import describe_rank, history_points
 from rank_view import COLORS, GRID, MUTED, SURFACE, daily_ranks
+from vps_sync import stale_notice
 
 DAYS = 35
+WARNING = "#A63D12"
 
 
 class Dashboard:
@@ -20,7 +22,8 @@ class Dashboard:
         self.pane = desktop.page("ダッシュボード")
         self.rows, self.catalog, self.daily = [], [], {}
         self.chart_end = None
-        stats = ttk.Frame(self.pane)
+        self.notice = ttk.Label(self.pane, foreground=WARNING, wraplength=900)
+        self.stats = stats = ttk.Frame(self.pane)
         stats.pack(fill="x")
         self.cards = []
         self.notes = []
@@ -92,8 +95,18 @@ class Dashboard:
             note["text"] = "サイト全体・直近35日"
         enabled = len({row["norm"] for row in rows if row["enabled"]})
         self.cards[3]["text"] = f"{enabled} / {ACTIVE_LIMIT}"
-        self.notes[3]["text"] = "全URL・検索語の重複除く"
+        near_limit = enabled >= LIMIT_NOTICE_AT
+        self.notes[3].configure(text=f"上限まで残り{ACTIVE_LIMIT - enabled}語" if near_limit else "全URL・検索語の重複除く",
+                                foreground=WARNING if near_limit else MUTED)
+        self.show_notice(stale_notice(self.store, now()))
         self.refresh()
+
+    def show_notice(self, text):
+        self.notice["text"] = text
+        if text:
+            self.notice.pack(fill="x", pady=(0, 10), before=self.stats)
+        else:
+            self.notice.pack_forget()
 
     def refresh(self):
         url = self.desktop.url.get()

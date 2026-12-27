@@ -13,7 +13,7 @@ import webbrowser
 
 import grc
 import updater
-from vps_sync import read_bing_priority, synchronize, write_bing_priority
+from vps_sync import config_file, read_bing_priority, synchronize, write_bing_priority
 from core import ACTIVE_LIMIT, FIELDS, Store, clean_row, csv_preview, export_csv, keyword, now, site_url
 from grc_store import import_archives, date_at
 from rank_view import RankView, COLORS, SURFACE, GRID, MUTED
@@ -140,7 +140,7 @@ class Desktop:
         self.show_page(self.dashboard.pane)
 
     def fetch(self):
-        if (self.store.root / "vps-sync.json").is_file():
+        if config_file(self.store).is_file():
             self.startup_data(manual=True)
             return
         rows = self.store.keywords()
@@ -251,7 +251,7 @@ class Desktop:
         self.work("ソフト本体の更新を確認中…", check, checked)
 
     def startup_data(self, manual=False):
-        config = self.store.root / "vps-sync.json"
+        config = config_file(self.store)
         if not config.is_file():
             self.startup_fetch()
             return
@@ -398,7 +398,7 @@ class Desktop:
             ("状態", "サイト", "検索語", "対象URL", "グループ"), (80, 160, 230, 350, 120))
 
     def open_bing_priority(self):
-        config = self.store.root / "vps-sync.json"
+        config = config_file(self.store)
         if not config.is_file():
             raise ValueError("重点30語を読み込むにはVPS同期設定が必要です。")
         self.work("VPSの重点キーワードを確認中…", lambda: read_bing_priority(config),

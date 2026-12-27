@@ -34,6 +34,16 @@ class GuiSmokeTest(StoreCase):
                 root.update()
             self.assertGreater(len(desktop.rank_view.catalog), 0)
             self.assertGreater(len(desktop.dashboard.table.get_children()), 0)
+            dashboard = desktop.dashboard
+            desktop.show_page(dashboard.pane)
+            self.assertFalse(dashboard.notice.winfo_ismapped())
+            self.store.save({"vps_snapshot_generated_at": "2026-01-01T09:00:00+09:00"})
+            app.config_file(self.store).write_text("{}", encoding="utf-8")
+            with mock.patch("dashboard.LIMIT_NOTICE_AT", 1):
+                desktop.reload()
+                root.update()
+            self.assertTrue(dashboard.notice.winfo_ismapped())
+            self.assertIn("上限まで残り", dashboard.notes[3]["text"])
             desktop.filter_query.set("パソコン修理")
             desktop.reload_history()
             root.update()
