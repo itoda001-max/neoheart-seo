@@ -10,6 +10,7 @@ import sys
 
 from core import keyword, now
 from providers import Bing, Google, secret_read
+from vps_sync import config_file, stale_notice, synchronize
 
 TASK_KEY = "NeoHeart SEO - Windows"
 
@@ -170,6 +171,9 @@ def period(store, day, cycle):
         summary.append("")
         summary.append(f"順位の下落（{ALERT_DROP}位以上・最大{ALERT_LINES}件）")
         summary.extend(alerts)
+    notice = stale_notice(store, now())
+    if notice:
+        summary[:0] = ["【注意】" + notice, ""]
     report = "NeoHeart SEO 検索レポート\n" + f"{start} 〜 {end}\n\n" + "\n".join(summary)
     return f"{cycle}:{start}", report
 
@@ -213,6 +217,22 @@ def send_report(store, scheduled=False):
     return "SMTPサーバーがメールを受け付けました。"
 
 
+def scheduled_sync(store, planned):
+    """Import the VPS snapshot once a day; a failure is retried in the next cycle."""
+    job = f"{planned}:vps-sync"
+    if not reserve(store, job, retry=True):
+        return
+    try:
+        message = synchronize(store, config_file(store))
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        message = str(exc) if isinstance(exc, ValueError) else type(exc).__name__
+        finish(store, job, "failed", message)
+        store.log("VPS同期失敗", message)
+    else:
+        finish(store, job, "done", message)
+        store.log("VPS同期", message.replace("\n", " ／ "))
+
+
 def scheduled_cycle(store):
     if store.setting("schedule_enabled") != "1":
         return
@@ -220,11 +240,15 @@ def scheduled_cycle(store):
     if current.strftime("%H:%M") < store.setting("schedule_time", "09:00"):
         return
     planned = current.date().isoformat()
+    uses_vps = config_file(store).is_file()
+    if uses_vps:
+        scheduled_sync(store, planned)
     try:
         collect(store, planned=planned)
     except ValueError as exc:
         # Missing keywords or sources must not block the daily backup and report.
-        if reserve(store, f"{planned}:collect-skipped", retry=False):
+        # A PC that reads from the VPS needs no source of its own.
+        if not uses_vps and reserve(store, f"{planned}:collect-skipped", retry=False):
             finish(store, f"{planned}:collect-skipped", "done", str(exc))
             store.log("予約計測スキップ", str(exc))
     backup_dir = store.root / "backups"

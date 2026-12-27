@@ -1,0 +1,43 @@
+﻿NeoHeart SEO をはじめる前に
+================================
+
+最初に、ZIPファイルを右クリックして「すべて展開」を選んでください。
+ZIPの中から直接開くと、正しく動かないことがあります。
+
+
+■ 普段 Start-NeoHeartSEO.cmd で起動している場合（GRC履歴入り版）
+
+  1. NeoHeart SEO を閉じます。
+  2. このフォルダーの NeoHeartSEO.exe を、今お使いのフォルダーの
+     bin の中にある NeoHeartSEO.exe に上書きします。
+  3. いつもの Start-NeoHeartSEO.cmd で起動します。
+
+  ※ Install.cmd は使わないでください。別の保存先を開くため、
+     今の順位履歴が表示されないことがあります。
+
+
+■ それ以外の場合
+
+  Install.cmd をダブルクリックします。
+  次回からは、スタートメニューの「NeoHeart SEO」で起動できます。
+
+  インストールせずに使う場合は、NeoHeartSEO.exe をダブルクリックします。
+
+
+■ 起動したら
+
+  画面右上の版の番号が、CHANGELOG.txt の一番上の番号と同じなら成功です。
+
+  青い画面で「WindowsによってPCが保護されました」と出ることがあります。
+  署名のない社内用ソフトのためです。配布元が正しいことを確認できた場合だけ、
+  「詳細情報」から実行してください。
+
+
+■ フォルダーの中身
+
+  NeoHeartSEO.exe   ソフト本体
+  Install.cmd       スタートメニューへの登録（ダブルクリックで実行）
+  Install.ps1       Install.cmd が使うファイル（直接開く必要はありません）
+  README.txt        詳しい説明書
+  CHANGELOG.txt     変更履歴
+  release.json      版の確認用の情報

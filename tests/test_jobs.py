@@ -103,6 +103,34 @@ class ScheduledCycleTest(StoreCase):
             failures = db.execute("SELECT count(*) FROM activity WHERE action='予約計測スキップ'").fetchone()[0]
         self.assertEqual(failures, 1)
 
+    def run_with_vps(self, synchronize):
+        self.store.save({"schedule_enabled": "1", "schedule_time": "09:00"})
+        jobs.config_file(self.store).write_text("{}", encoding="utf-8")
+        patches = at(2026, 12, 12, 10)
+        with patches[0], patches[1], mock.patch.object(jobs, "synchronize", synchronize):
+            jobs.scheduled_cycle(self.store)
+            jobs.scheduled_cycle(self.store)
+        with self.store.connect() as db:
+            return [row[0] for row in db.execute("SELECT action FROM activity ORDER BY rowid")]
+
+    def test_vps_is_synchronized_once_a_day(self):
+        synchronize = mock.Mock(return_value="VPS同期済み 1行")
+        self.assertEqual(self.run_with_vps(synchronize), ["VPS同期"])
+        synchronize.assert_called_once()
+
+    def test_failed_vps_sync_is_retried_and_does_not_block_backup(self):
+        synchronize = mock.Mock(side_effect=[ValueError("接続できません"), "VPS同期済み 1行"])
+        self.assertEqual(self.run_with_vps(synchronize), ["VPS同期失敗", "VPS同期"])
+        self.assertTrue((self.store.root / "backups" / "2026-12-12.sqlite3").exists())
+
+    def test_report_warns_about_stale_vps_data(self):
+        self.store.save({"vps_snapshot_generated_at": "2026-12-05T09:00:00+09:00"})
+        jobs.config_file(self.store).write_text("{}", encoding="utf-8")
+        patches = at(2026, 12, 12, 10)
+        with patches[0], patches[1]:
+            report = jobs.period(self.store, date(2026, 12, 12), "weekly")[1]
+        self.assertIn("【注意】VPSの順位データが12/05 09:00から更新されていません", report)
+
     def test_nothing_before_start_time(self):
         self.store.save({"schedule_enabled": "1", "schedule_time": "11:30"})
         patches = at(2026, 12, 12, 10)

@@ -3,11 +3,19 @@ import os
 import unittest
 from pathlib import Path
 from unittest import mock
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from support import StoreCase
 import serp
 import vps
 from core import clean_row, now
+
+
+try:
+    ZoneInfo("America/Los_Angeles")
+    HAS_ZONES = True
+except ZoneInfoNotFoundError:  # Windows without the tzdata package
+    HAS_ZONES = False
 
 
 class VpsCase(StoreCase):
@@ -66,7 +74,7 @@ class FakeGoogle:
                                device="MOBILE", position=2, impressions=5, clicks=1))]
 
 
-@unittest.skipUnless(os.name == "posix", "VPS collection runs on Linux with system time zone data")
+@unittest.skipUnless(HAS_ZONES, "Time zone data is not available")
 class CollectTest(VpsCase):
     def test_collect_once_per_day_and_snapshot(self):
         FakeGoogle.calls = []
@@ -82,7 +90,8 @@ class CollectTest(VpsCase):
             count = vps.publish_snapshot(store, self.site, output)
         data = json.loads(output.read_text(encoding="utf-8"))
         self.assertEqual((count, data["schema"], data["property"]), (1, 1, "sc-domain:neoheart.jp"))
-        self.assertEqual(oct(output.stat().st_mode & 0o777), "0o640")
+        if os.name == "posix":
+            self.assertEqual(oct(output.stat().st_mode & 0o777), "0o640")
 
     def test_serp_respects_budget_and_skips_measured(self):
         key = self.folder / "reef.key"
